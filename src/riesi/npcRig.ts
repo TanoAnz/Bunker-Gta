@@ -54,9 +54,14 @@ export interface NpcPose {
   mouthOpen: number; // 0..1
   smileAmount: number; // 0..1
   browRaise: number; // -0.5..1
+  browFurrow?: number; // 0..1 (angry/frustrated inward slant)
+  crossedArms?: number; // 0..1 (arms folded across torso)
+  pointingR?: number; // 0..1 (extended right arm pointing gesture)
+  eyeWiden?: number; // 0..1 (surprise/fear wide eyes)
   blink: number; // 0 = open, 1 = closed
   caneTilt: number; // pitch angle of walking cane
   isPausing: boolean;
+  sitAmount?: number; // 0..1 (bench sitting posture)
 }
 
 export interface NpcRigCounts {
@@ -757,22 +762,42 @@ export class NpcInstancedRig {
     const wb = pose.walkBlend;
     const ph = pose.gaitPhase;
 
-    // Inverted-pendulum gait kinematics + gesture/conversation offsets
+    const sit = pose.sitAmount ?? 0;
+    const sitHipDrop = sit * 0.39;
+
+    // Inverted-pendulum gait kinematics + sitting + gesture/conversation offsets
     const absSin = Math.abs(Math.sin(ph));
-    const bobY = 0.015 - absSin * 0.058 * wb;
-    const hipRoll = Math.sin(ph) * 0.035 * wb;
+    const bobY = (0.015 - absSin * 0.058 * wb) * (1 - sit);
+    const hipRoll = Math.sin(ph) * 0.035 * wb * (1 - sit);
     const torsoTwist = -Math.sin(ph) * 0.08 * wb + pose.torsoTwistOffset;
     const torsoLean = app.hunch + 0.05 * wb + pose.torsoLeanOffset;
 
-    const thighSwingL = Math.sin(ph) * 0.52 * wb;
-    const thighSwingR = -Math.sin(ph) * 0.52 * wb;
-    const kneeBendL = (Math.max(0, -Math.cos(ph)) * 0.68 + Math.max(0, Math.sin(ph)) * 0.14) * wb;
-    const kneeBendR = (Math.max(0, Math.cos(ph)) * 0.68 + Math.max(0, -Math.sin(ph)) * 0.14) * wb;
+    const thighSwingL = Math.sin(ph) * 0.52 * wb * (1 - sit) - sit * 1.42;
+    const thighSwingR = -Math.sin(ph) * 0.52 * wb * (1 - sit) - sit * 1.42;
+    const kneeBendL =
+      (Math.max(0, -Math.cos(ph)) * 0.68 + Math.max(0, Math.sin(ph)) * 0.14) * wb * (1 - sit) +
+      sit * 1.42;
+    const kneeBendR =
+      (Math.max(0, Math.cos(ph)) * 0.68 + Math.max(0, -Math.sin(ph)) * 0.14) * wb * (1 - sit) +
+      sit * 1.42;
 
-    const armSwingL = -Math.sin(ph) * 0.44 * wb + pose.armGestureL;
-    const armSwingR = Math.sin(ph) * 0.44 * wb + pose.armGestureR;
-    const elbowBendL = -(0.14 + Math.max(0, Math.sin(ph)) * 0.28 * wb + pose.elbowBendExtraL);
-    const elbowBendR = -(0.14 + Math.max(0, -Math.sin(ph)) * 0.28 * wb + pose.elbowBendExtraR);
+    const cross = pose.crossedArms ?? 0;
+    const pointR = pose.pointingR ?? 0;
+    const armSwingL =
+      (-Math.sin(ph) * 0.44 * wb + pose.armGestureL) * (1 - cross) + cross * -0.62;
+    const armSwingR =
+      ((Math.sin(ph) * 0.44 * wb + pose.armGestureR) * (1 - cross) + cross * -0.62) * (1 - pointR) +
+      pointR * -1.32;
+    const elbowBendL = -(
+      (0.14 + Math.max(0, Math.sin(ph)) * 0.28 * wb + pose.elbowBendExtraL) * (1 - cross) +
+      cross * 1.48
+    );
+    const elbowBendR = -(
+      ((0.14 + Math.max(0, -Math.sin(ph)) * 0.28 * wb + pose.elbowBendExtraR) * (1 - cross) +
+        cross * 1.48) *
+        (1 - pointR) +
+      pointR * 0.08
+    );
 
     const idleBreath = Math.sin(elapsed * 1.75 + seed) * 0.011 * (1 - wb);
 
@@ -793,7 +818,7 @@ export class NpcInstancedRig {
     // Pelvis / Skirt
     _euler.set(0, 0, hipRoll, 'YXZ');
     _quat.setFromEuler(_euler);
-    _vecPos.set(0, 0.86, 0);
+    _vecPos.set(0, 0.86 - sitHipDrop, 0);
     _vecScale.set(1, 1, 1);
     _matLocal.compose(_vecPos, _quat, _vecScale);
     _mat4.multiplyMatrices(_matRoot, _matLocal);
@@ -810,7 +835,7 @@ export class NpcInstancedRig {
     // Torso
     _euler.set(torsoLean, torsoTwist, -hipRoll * 0.6, 'YXZ');
     _quat.setFromEuler(_euler);
-    _vecPos.set(0, 0.94 + idleBreath, 0);
+    _vecPos.set(0, 0.94 + idleBreath - sitHipDrop, 0);
     _matLocal.compose(_vecPos, _quat, _vecScale);
     _matTorso.multiplyMatrices(_matRoot, _matLocal);
     this.torsoInst.setMatrixAt(idx, _matTorso);
@@ -842,7 +867,12 @@ export class NpcInstancedRig {
 
     // LOD 0 Detailed 3D Facial Features
     if (includeDetailedFace) {
-      const eyeOpenY = Math.max(0.12, 1.0 - pose.blink * 0.88);
+      const widen = pose.eyeWiden ?? 0;
+      const furrow = pose.browFurrow ?? 0;
+      const eyeOpenY = Math.max(
+        0.12,
+        1.0 - pose.blink * 0.88 + widen * 0.34 - furrow * 0.22
+      );
       for (const side of [-1, 1]) {
         const ex = side * 0.036;
         const ei = this.counts.eyes++;
@@ -870,11 +900,11 @@ export class NpcInstancedRig {
         this.eyePupilInst.setMatrixAt(ei, _mat4);
         this.eyePupilInst.setColorAt(ei, _darkPupil);
 
-        // Eyebrow
+        // Eyebrow (supports raise, surprise, and angry furrow)
         const bi = this.counts.brows++;
-        _euler.set(0, 0, side * (0.06 - pose.browRaise * 0.14));
+        _euler.set(0, 0, side * (0.06 - pose.browRaise * 0.14 + furrow * 0.36));
         _quat.setFromEuler(_euler);
-        _vecPos.set(ex, 0.213 + pose.browRaise * 0.008, 0.094);
+        _vecPos.set(ex, 0.213 + pose.browRaise * 0.008 - furrow * 0.008, 0.094);
         _vecScale.set(1, 1, 1);
         _matLocal.compose(_vecPos, _quat, _vecScale);
         _mat4.multiplyMatrices(_matHeadScaled, _matLocal);
@@ -921,7 +951,7 @@ export class NpcInstancedRig {
     // Left Leg
     _euler.set(thighSwingL, 0, 0, 'YXZ');
     _quat.setFromEuler(_euler);
-    _vecPos.set(0.095, 0.86, 0);
+    _vecPos.set(0.095, 0.86 - sitHipDrop, 0);
     _matLocal.compose(_vecPos, _quat, _vecScale);
     _matHip.multiplyMatrices(_matRoot, _matLocal);
     this.thighLInst.setMatrixAt(idx, _matHip);
@@ -940,7 +970,7 @@ export class NpcInstancedRig {
     // Right Leg
     _euler.set(thighSwingR, 0, 0, 'YXZ');
     _quat.setFromEuler(_euler);
-    _vecPos.set(-0.095, 0.86, 0);
+    _vecPos.set(-0.095, 0.86 - sitHipDrop, 0);
     _matLocal.compose(_vecPos, _quat, _vecScale);
     _matHip.multiplyMatrices(_matRoot, _matLocal);
     this.thighRInst.setMatrixAt(idx, _matHip);
@@ -957,7 +987,8 @@ export class NpcInstancedRig {
     this.shoeRInst.setColorAt(idx, app.shoeColor);
 
     // Left Arm (Shoulder +0.21 X)
-    _euler.set(armSwingL, 0, 0.07 + pose.armOutL, 'YXZ');
+    const armRollL = (0.07 + pose.armOutL) * (1 - cross) - cross * 0.34;
+    _euler.set(armSwingL, cross * 0.55, armRollL, 'YXZ');
     _quat.setFromEuler(_euler);
     _vecPos.set(0.21, 0.43, 0);
     _matLocal.compose(_vecPos, _quat, _vecScale);
@@ -965,7 +996,7 @@ export class NpcInstancedRig {
     this.upperArmLInst.setMatrixAt(idx, _matShoulder);
     this.upperArmLInst.setColorAt(idx, app.topColor);
 
-    _euler.set(elbowBendL, 0, 0, 'YXZ');
+    _euler.set(elbowBendL, cross * 0.65, 0, 'YXZ');
     _quat.setFromEuler(_euler);
     _vecPos.set(0, -0.25, 0);
     _matLocal.compose(_vecPos, _quat, _vecScale);
@@ -976,7 +1007,8 @@ export class NpcInstancedRig {
     this.handLInst.setColorAt(idx, app.skinColor);
 
     // Right Arm (Shoulder -0.21 X)
-    _euler.set(armSwingR, 0, -0.07 - pose.armOutR, 'YXZ');
+    const armRollR = (-0.07 - pose.armOutR) * (1 - cross) + cross * 0.34;
+    _euler.set(armSwingR, -cross * 0.55, armRollR, 'YXZ');
     _quat.setFromEuler(_euler);
     _vecPos.set(-0.21, 0.43, 0);
     _matLocal.compose(_vecPos, _quat, _vecScale);
@@ -984,7 +1016,7 @@ export class NpcInstancedRig {
     this.upperArmRInst.setMatrixAt(idx, _matShoulder);
     this.upperArmRInst.setColorAt(idx, app.topColor);
 
-    _euler.set(elbowBendR, 0, 0, 'YXZ');
+    _euler.set(elbowBendR, -cross * 0.65, 0, 'YXZ');
     _quat.setFromEuler(_euler);
     _vecPos.set(0, -0.25, 0);
     _matLocal.compose(_vecPos, _quat, _vecScale);
