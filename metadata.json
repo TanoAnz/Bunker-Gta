@@ -1,0 +1,6 @@
+{
+  "name": "Riesi 3D Open World",
+  "description": "Esploratore 3D open world interattivo di Riesi (CL) basato su dati reali OpenStreetMap, rilievo altimetrico aperto e Three.js.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
