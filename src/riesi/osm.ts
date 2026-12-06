@@ -134,10 +134,14 @@ interface OsmRelation {
 type OsmElement = OsmNode | OsmWay | OsmRelation;
 
 const OVERPASS_ENDPOINTS = [
-  'https://overpass-api.de/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  'https://overpass-api.de/api/interpreter',
+  'https://lz4.overpass-api.de/api/interpreter',
+  'https://overpass.openstreetmap.fr/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
 ];
+
+const RIESI_BBOX = '37.2695,14.0641,37.2993,14.1015';
 
 function deterministicHash(seed: number): number {
   const s = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
@@ -398,25 +402,23 @@ function classifyRoad(
 export async function fetchRiesiOsmData(
   onStatus?: (msg: string) => void
 ): Promise<RiesiOsmData> {
-  const radius = 1650;
   const query = `
-[out:json][timeout:30];
+[out:json][timeout:40][bbox:${RIESI_BBOX}];
 (
-  way["building"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  relation["building"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  way["highway"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  way["place"="square"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  way["leisure"="park"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  way["leisure"="garden"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  way["landuse"="grass"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  node["amenity"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  node["shop"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  node["historic"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  node["tourism"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  node["place"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  way["amenity"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  way["shop"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  way["historic"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
+  way["building"];
+  relation["building"];
+  way["highway"];
+  way["place"="square"];
+  way["leisure"~"^(park|garden)$"];
+  way["landuse"="grass"];
+  node["amenity"];
+  node["shop"];
+  node["historic"];
+  node["tourism"];
+  node["place"];
+  way["amenity"];
+  way["shop"];
+  way["historic"];
 );
 out body;
 >;
@@ -426,28 +428,52 @@ out skel qt;
   let json: { elements?: OsmElement[] } | null = null;
   let lastErr: unknown = null;
 
-  for (let i = 0; i < OVERPASS_ENDPOINTS.length; i++) {
-    const endpoint = OVERPASS_ENDPOINTS[i];
-    try {
-      onStatus?.(
-        i === 0
-          ? 'Scaricamento rete stradale, piazze ed edifici reali di Riesi da OpenStreetMap...'
-          : `Connessione al mirror OpenStreetMap (${i + 1}/${OVERPASS_ENDPOINTS.length})...`
-      );
-      const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), 24000);
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-        body: `data=${encodeURIComponent(query)}`,
-        signal: controller.signal,
-      });
-      window.clearTimeout(timer);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      json = (await res.json()) as { elements?: OsmElement[] };
-      if (json && Array.isArray(json.elements) && json.elements.length > 0) break;
-    } catch (err) {
-      lastErr = err;
+  // 1) Primary path: backend proxy (/api/osm-riesi) with proper User-Agent & server cache
+  try {
+    onStatus?.('Scaricamento rete stradale, piazze ed edifici reali di Riesi da OpenStreetMap...');
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 35000);
+    const res = await fetch('/api/osm-riesi', { signal: controller.signal });
+    window.clearTimeout(timer);
+    if (!res.ok) throw new Error(`Proxy HTTP ${res.status}`);
+    const text = await res.text();
+    if (!text.trim().startsWith('{')) throw new Error('Proxy non-JSON');
+    const parsed = JSON.parse(text) as { elements?: OsmElement[] };
+    if (parsed && Array.isArray(parsed.elements) && parsed.elements.length > 0) {
+      json = parsed;
+    }
+  } catch (err) {
+    lastErr = err;
+  }
+
+  // 2) Fallback path: direct browser Overpass endpoints with fast bbox query
+  if (!json) {
+    for (let i = 0; i < OVERPASS_ENDPOINTS.length; i++) {
+      const endpoint = OVERPASS_ENDPOINTS[i];
+      try {
+        onStatus?.(
+          `Connessione al mirror OpenStreetMap (${i + 1}/${OVERPASS_ENDPOINTS.length})...`
+        );
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 30000);
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+          body: `data=${encodeURIComponent(query)}`,
+          signal: controller.signal,
+        });
+        window.clearTimeout(timer);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = await res.text();
+        if (!text.trim().startsWith('{')) throw new Error('Risposta Overpass non JSON');
+        const parsed = JSON.parse(text) as { elements?: OsmElement[] };
+        if (parsed && Array.isArray(parsed.elements) && parsed.elements.length > 0) {
+          json = parsed;
+          break;
+        }
+      } catch (err) {
+        lastErr = err;
+      }
     }
   }
 
