@@ -26,11 +26,30 @@ import {
   BookOpen,
   Plus,
   Trash2,
+  Camera,
+  Building2,
+  ExternalLink,
 } from 'lucide-react';
 import { fetchRiesiTerrain, TerrainModel } from './riesi/geo';
-import { fetchRiesiOsmData, PointOfInterest, RiesiOsmData } from './riesi/osm';
+import {
+  BuildingStyle,
+  fetchRiesiOsmData,
+  PointOfInterest,
+  RiesiOsmData,
+  ShopKind,
+} from './riesi/osm';
+import {
+  fetchRiesiRealPhotos,
+  RealPhotoPoint,
+  sampleDominantFacadeColor,
+} from './riesi/realPhotos';
 import { buildStandaloneRiesiHtml } from './riesi/standaloneHtml';
-import { ExploreMode, RiesiWorldEngine, TelemetrySnapshot } from './riesi/worldEngine';
+import {
+  BuildingEditSelection,
+  ExploreMode,
+  RiesiWorldEngine,
+  TelemetrySnapshot,
+} from './riesi/worldEngine';
 import {
   AmbientSpeechEvent,
   ConversationSessionState,
@@ -125,6 +144,22 @@ const DICTIONARY_CATEGORIES: SicilianDictionaryCategory[] = [
   'giovani',
 ];
 
+const EDITABLE_BUILDING_STYLES: Array<{ value: BuildingStyle; label: string; swatch: string }> = [
+  { value: 'plaster-cream', label: 'Crema', swatch: '#ebe2cf' },
+  { value: 'plaster-ochre', label: 'Ocra', swatch: '#d8b279' },
+  { value: 'plaster-sand', label: 'Sabbia', swatch: '#ceb897' },
+  { value: 'plaster-terracotta', label: 'Terracotta', swatch: '#c58d70' },
+  { value: 'raw-tufo', label: 'Tufo', swatch: '#b7a17d' },
+];
+
+const SHOP_KIND_OPTIONS: Array<{ value: ShopKind; label: string }> = [
+  { value: 'bar', label: 'Bar / Caffè' },
+  { value: 'negozio', label: 'Negozio / Tabacchi' },
+  { value: 'farmacia', label: 'Farmacia' },
+  { value: 'panificio', label: 'Panificio / Pasticceria' },
+  { value: 'banca', label: 'Banca / Ufficio' },
+];
+
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<RiesiWorldEngine | null>(null);
@@ -198,6 +233,19 @@ export default function App() {
   const [dictFormRegister, setDictFormRegister] = useState<'neutro' | 'anziani' | 'giovani' | 'teso'>('neutro');
   const [dictFormEmotion, setDictFormEmotion] = useState<'' | NpcEmotion>('');
   const [editingDictId, setEditingDictId] = useState<string | null>(null);
+
+  // --- Real Photos (Wikimedia Commons + Wikipedia) & Building Editor State ---
+  const [realPhotos, setRealPhotos] = useState<RealPhotoPoint[]>([]);
+  const [showPhotoMarkers, setShowPhotoMarkers] = useState(true);
+  const [activePhoto, setActivePhoto] = useState<RealPhotoPoint | null>(null);
+  const [tintedBuildingsCount, setTintedBuildingsCount] = useState(0);
+
+  const [editMode, setEditMode] = useState(false);
+  const [selectedBuildingEdit, setSelectedBuildingEdit] = useState<BuildingEditSelection | null>(null);
+  const [editHeight, setEditHeight] = useState(8);
+  const [editStyle, setEditStyle] = useState<BuildingStyle>('plaster-cream');
+  const [editShopName, setEditShopName] = useState('');
+  const [editShopKind, setEditShopKind] = useState<ShopKind>('negozio');
 
   const activeChatNpcIdRef = useRef<number | null>(null);
   activeChatNpcIdRef.current = activeChatNpc?.identity.id ?? null;
@@ -325,6 +373,26 @@ export default function App() {
           onSelectPoi: (poi) => {
             if (!cancelled) setSelectedPoi(poi);
           },
+          onSelectBuildingForEdit: (sel) => {
+            if (cancelled) return;
+            setSelectedBuildingEdit(sel);
+            if (sel) {
+              setEditHeight(Number(sel.effectiveHeight.toFixed(1)));
+              setEditStyle(sel.effectiveStyle);
+              setEditShopName(sel.activeShop?.name ?? '');
+              setEditShopKind(sel.activeShop?.kind ?? 'negozio');
+            }
+          },
+          onSelectRealPhoto: (photo) => {
+            if (!cancelled && photo) {
+              setActivePhoto(photo);
+            }
+          },
+          onProximityPhoto: (photo) => {
+            if (!cancelled) {
+              setActivePhoto(photo);
+            }
+          },
           onNearbyNpcChange: (npc) => {
             if (!cancelled) setNearbyNpc(npc);
           },
@@ -358,6 +426,46 @@ export default function App() {
         setSunHour(engine.getSunHour());
         setTrafficStats(engine.getTrafficStats());
         setLoading(false);
+
+        // Fetch real geotagged photos asynchronously and sample facade plaster colors via hidden <canvas>
+        fetchRiesiRealPhotos(osm)
+          .then(async (photos) => {
+            if (cancelled || engineRef.current !== engine) return;
+            setRealPhotos(photos);
+            engine.setRealPhotos(photos);
+
+            for (let i = 0; i < photos.length; i += 4) {
+              if (cancelled || engineRef.current !== engine) return;
+              const batch = photos.slice(i, i + 4);
+              const results = await Promise.all(
+                batch.map(async (p) => ({
+                  photo: p,
+                  hex: await sampleDominantFacadeColor(p.thumbUrl),
+                }))
+              );
+              if (cancelled || engineRef.current !== engine) return;
+              let updatedAny = false;
+              for (const r of results) {
+                if (r.hex) {
+                  r.photo.sampledColor = r.hex;
+                  engine.updatePhotoSampledColor(r.photo.id, r.hex);
+                  updatedAny = true;
+                }
+              }
+              if (updatedAny) {
+                setRealPhotos([...photos]);
+                setTintedBuildingsCount(engine.applyPhotoColorsToBuildings());
+                setActivePhoto((prev) => {
+                  if (!prev) return null;
+                  const match = photos.find((p) => p.id === prev.id);
+                  return match ? { ...match } : prev;
+                });
+              }
+            }
+          })
+          .catch(() => {
+            // Non-blocking if Wikimedia/Wikipedia are offline
+          });
       } catch (err) {
         if (!cancelled) {
           setErrorMsg(err instanceof Error ? err.message : 'Errore nel caricamento dei dati.');
@@ -432,12 +540,23 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
+        if (activePhoto) {
+          engineRef.current?.dismissPhotoProximity(activePhoto.id);
+          setActivePhoto(null);
+          return;
+        }
         if (activeChatNpcIdRef.current !== null) {
           closeActiveChat();
           return;
         }
         if (inspectorOpen) {
           setInspectorOpen(false);
+          return;
+        }
+        if (editMode) {
+          setEditMode(false);
+          engineRef.current?.setEditMode(false);
+          setSelectedBuildingEdit(null);
           return;
         }
       }
@@ -454,7 +573,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [nearbyNpc, inspectorOpen, openChatWithNpc, closeActiveChat]);
+  }, [nearbyNpc, inspectorOpen, activePhoto, editMode, openChatWithNpc, closeActiveChat]);
 
   const searchResults = useMemo(() => {
     if (!osmData) return [];
@@ -598,6 +717,95 @@ export default function App() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  };
+
+  const handleTogglePhotoMarkers = () => {
+    const next = !showPhotoMarkers;
+    setShowPhotoMarkers(next);
+    engineRef.current?.setPhotoMarkersVisible(next);
+    if (!next && activePhoto) {
+      engineRef.current?.dismissPhotoProximity(activePhoto.id);
+      setActivePhoto(null);
+    }
+  };
+
+  const handleCloseActivePhoto = () => {
+    if (activePhoto) {
+      engineRef.current?.dismissPhotoProximity(activePhoto.id);
+    }
+    setActivePhoto(null);
+  };
+
+  const handleToggleEditMode = () => {
+    const next = !editMode;
+    setEditMode(next);
+    engineRef.current?.setEditMode(next);
+    if (!next) {
+      setSelectedBuildingEdit(null);
+    }
+  };
+
+  const handleBuildingHeightChange = (nextHeight: number) => {
+    setEditHeight(nextHeight);
+    if (!selectedBuildingEdit || !engineRef.current) return;
+    engineRef.current.applyBuildingStructureEdit(selectedBuildingEdit.building.id, {
+      height: nextHeight,
+    });
+    setSelectedBuildingEdit((prev) => (prev ? { ...prev, effectiveHeight: nextHeight } : null));
+  };
+
+  const handleBuildingStyleChange = (nextStyle: BuildingStyle) => {
+    setEditStyle(nextStyle);
+    if (!selectedBuildingEdit || !engineRef.current) return;
+    engineRef.current.applyBuildingStructureEdit(selectedBuildingEdit.building.id, {
+      style: nextStyle,
+    });
+    setSelectedBuildingEdit((prev) => (prev ? { ...prev, effectiveStyle: nextStyle } : null));
+  };
+
+  const handleSaveBuildingShop = (e: FormEvent) => {
+    e.preventDefault();
+    if (!selectedBuildingEdit || !engineRef.current) return;
+    const trimmed = editShopName.trim();
+    if (!trimmed) return;
+    engineRef.current.applyBuildingEdit(selectedBuildingEdit.building.id, {
+      action: 'shop',
+      name: trimmed,
+      tipo: editShopKind,
+      edgeIdx: selectedBuildingEdit.edgeIdx,
+      height: editHeight,
+      style: editStyle,
+    });
+    setSelectedBuildingEdit((prev) =>
+      prev
+        ? {
+            ...prev,
+            activeShop: {
+              name: trimmed,
+              kind: editShopKind,
+              source: 'custom',
+              edgeIdx: prev.edgeIdx,
+            },
+          }
+        : null
+    );
+  };
+
+  const handleSetBuildingResidential = () => {
+    if (!selectedBuildingEdit || !engineRef.current) return;
+    engineRef.current.applyBuildingEdit(selectedBuildingEdit.building.id, {
+      action: 'residential',
+      height: editHeight,
+      style: editStyle,
+    });
+    setEditShopName('');
+    setSelectedBuildingEdit((prev) => (prev ? { ...prev, activeShop: null } : null));
+  };
+
+  const handleResetBuildingEdit = () => {
+    if (!selectedBuildingEdit || !engineRef.current) return;
+    engineRef.current.applyBuildingEdit(selectedBuildingEdit.building.id, null);
+    setSelectedBuildingEdit(null);
   };
 
   const refreshActiveProfileSnapshot = (npcId: number) => {
@@ -839,7 +1047,7 @@ export default function App() {
             </span>
           </div>
           {osmData && terrainData && (
-            <div className="flex items-center gap-2 text-[11px] text-stone-500 mt-0.5 font-mono-tabular">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-stone-500 mt-0.5 font-mono-tabular">
               <span>{osmData.buildings.length} edifici</span>
               <span aria-hidden="true">·</span>
               <span>{osmData.roads.length} strade</span>
@@ -847,6 +1055,15 @@ export default function App() {
               <span>200 abitanti AI</span>
               <span aria-hidden="true">·</span>
               <span>{trafficStats?.activeVehicles ?? vehicleCount} auto</span>
+              {realPhotos.length > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-amber-300/85">
+                    {realPhotos.length} foto reali
+                    {tintedBuildingsCount > 0 ? ` (${tintedBuildingsCount} facciate)` : ''}
+                  </span>
+                </>
+              )}
               <span aria-hidden="true">·</span>
               <span>
                 {terrainData.source !== 'procedural-fallback' ? 'DEM reale' : 'Rilievo locale'}
@@ -896,6 +1113,36 @@ export default function App() {
 
           <button
             type="button"
+            onClick={handleTogglePhotoMarkers}
+            className={`flex items-center gap-2 px-3.5 py-2.5 text-xs font-semibold rounded-xl border transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-lg ${
+              showPhotoMarkers
+                ? 'bg-amber-500 text-stone-950 border-amber-400'
+                : 'bg-stone-950/90 hover:bg-stone-900 text-stone-100 border-white/14'
+            }`}
+            title={`Mostra o nascondi i marker 3D delle foto reali di Wikimedia Commons e Wikipedia (${tintedBuildingsCount} edifici colorati dalle foto)`}
+          >
+            <Camera className="w-4 h-4" />
+            <span>
+              Mostra Foto Reali di Riesi{realPhotos.length > 0 ? ` (${realPhotos.length})` : ''}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleEditMode}
+            className={`flex items-center gap-2 px-3.5 py-2.5 text-xs font-semibold rounded-xl border transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-lg ${
+              editMode
+                ? 'bg-emerald-500 text-stone-950 border-emerald-400'
+                : 'bg-stone-950/90 hover:bg-stone-900 text-stone-100 border-white/14'
+            }`}
+            title="Modifica Edificio con Clic: altezza, stile facciata e negozi al piano terra"
+          >
+            <Building2 className="w-4 h-4" />
+            <span>Modifica Edifici</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               setDrawerTab('abitanti');
               setInspectorOpen((v) => (drawerTab === 'abitanti' ? !v : true));
@@ -939,6 +1186,215 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {/* Modifica Edificio con Clic — Floating Panel */}
+      {editMode && !loading && (
+        <div className="fixed left-4 top-28 z-30 w-[min(340px,92vw)] bg-stone-950/95 border border-emerald-500/35 rounded-2xl shadow-2xl p-4 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-emerald-400" />
+              <h3 className="font-display font-bold text-sm text-stone-50">
+                Modifica Edificio con Clic
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={handleToggleEditMode}
+              className="p-1 rounded-lg bg-white/8 hover:bg-white/15 text-stone-300 cursor-pointer"
+              title="Esci dalla modalità modifica"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {!selectedBuildingEdit ? (
+            <p className="text-xs text-stone-300 leading-relaxed">
+              Clicca su qualsiasi palazzo della scena 3D per regolare in tempo reale{' '}
+              <span className="text-emerald-300 font-medium">altezza</span>,{' '}
+              <span className="text-emerald-300 font-medium">stile intonaco</span> e{' '}
+              <span className="text-emerald-300 font-medium">negozio al piano terra</span> mentre
+              confronti le foto reali.
+            </p>
+          ) : (
+            <div className="flex flex-col gap-3">
+              <div className="text-[11px] text-stone-400 bg-white/5 rounded-lg px-2.5 py-1.5 flex items-center justify-between">
+                <span className="truncate font-medium text-stone-200">
+                  {selectedBuildingEdit.building.name ||
+                    `Edificio #${selectedBuildingEdit.building.id}`}
+                </span>
+                <span className="font-mono-tabular shrink-0 text-stone-400">
+                  Lato {selectedBuildingEdit.edgeIdx + 1}
+                </span>
+              </div>
+
+              <label className="flex flex-col gap-1 text-xs text-stone-300">
+                <div className="flex items-center justify-between">
+                  <span>Altezza edificio</span>
+                  <span className="font-mono-tabular text-emerald-300 font-semibold">
+                    {editHeight.toFixed(1)} m
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={3.2}
+                  max={22}
+                  step={0.4}
+                  value={editHeight}
+                  onChange={(e) => handleBuildingHeightChange(parseFloat(e.target.value))}
+                  className="riesi-slider w-full"
+                />
+              </label>
+
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs text-stone-300">Stile facciata / intonaco</span>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {EDITABLE_BUILDING_STYLES.map((st) => {
+                    const active = editStyle === st.value;
+                    return (
+                      <button
+                        key={st.value}
+                        type="button"
+                        onClick={() => handleBuildingStyleChange(st.value)}
+                        className={`flex flex-col items-center gap-1 p-1.5 rounded-lg border text-[10px] cursor-pointer transition-colors ${
+                          active
+                            ? 'border-emerald-400 bg-emerald-500/15 text-emerald-200 font-semibold'
+                            : 'border-white/10 bg-white/5 text-stone-300 hover:bg-white/10'
+                        }`}
+                      >
+                        <span
+                          className="w-5 h-5 rounded border border-black/30"
+                          style={{ backgroundColor: st.swatch }}
+                        />
+                        <span className="truncate w-full text-center">{st.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <form
+                onSubmit={handleSaveBuildingShop}
+                className="pt-2 border-t border-white/10 flex flex-col gap-2"
+              >
+                <span className="text-xs text-stone-300 font-medium">
+                  Piano terra (negozio o abitazione)
+                </span>
+                <input
+                  type="text"
+                  value={editShopName}
+                  onChange={(e) => setEditShopName(e.target.value)}
+                  placeholder="Nome insegna reale (es. Bar Centrale)"
+                  maxLength={60}
+                  className="bg-stone-900 border border-white/12 focus:border-emerald-400 rounded-lg px-2.5 py-1.5 text-xs text-stone-100 outline-none"
+                />
+                <select
+                  value={editShopKind}
+                  onChange={(e) => setEditShopKind(e.target.value as ShopKind)}
+                  className="bg-stone-900 border border-white/12 rounded-lg px-2.5 py-1.5 text-xs text-stone-100 outline-none"
+                >
+                  {SHOP_KIND_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="submit"
+                    disabled={!editShopName.trim()}
+                    className="px-2 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-stone-950 text-[11px] font-semibold cursor-pointer"
+                  >
+                    Salva Negozio
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSetBuildingResidential}
+                    className="px-2 py-1.5 rounded-lg bg-white/10 hover:bg-white/18 text-stone-200 text-[11px] cursor-pointer"
+                  >
+                    Abitazione
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetBuildingEdit}
+                    className="px-2 py-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-300 text-[11px] cursor-pointer"
+                  >
+                    Ripristina
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Real Photo Comparison Overlay (Wikimedia Commons / Wikipedia IT) */}
+      {activePhoto && !loading && (
+        <div className="fixed right-4 top-24 z-30 w-[min(370px,92vw)] bg-stone-950/96 border border-amber-400/40 rounded-2xl shadow-2xl overflow-hidden flex flex-col">
+          <div className="relative bg-stone-900">
+            <img
+              src={activePhoto.thumbUrl}
+              alt={activePhoto.title}
+              className="w-full h-48 object-cover"
+              referrerPolicy="no-referrer"
+            />
+            <button
+              type="button"
+              onClick={handleCloseActivePhoto}
+              className="absolute top-2.5 right-2.5 p-1.5 rounded-full bg-stone-950/80 hover:bg-stone-900 text-stone-100 border border-white/15 cursor-pointer"
+              title="Chiudi foto (Esc)"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <div className="absolute bottom-2 left-2.5 px-2 py-0.5 rounded-md bg-stone-950/82 border border-white/12 text-[10px] font-medium text-amber-300">
+              {activePhoto.source === 'wikipedia-it'
+                ? 'Wikipedia Italia'
+                : 'Wikimedia Commons'}
+              {activePhoto.gpsExact ? ' · GPS Reale' : ' · Landmark Riesi'}
+            </div>
+          </div>
+          <div className="p-3.5 flex flex-col gap-2">
+            <h3 className="font-display font-bold text-sm text-stone-50 leading-snug">
+              {activePhoto.title}
+            </h3>
+            <p className="text-xs text-stone-300 leading-relaxed line-clamp-3">
+              {activePhoto.description}
+            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/10 text-[11px] text-stone-400">
+              <span className="font-mono-tabular">
+                {activePhoto.lat.toFixed(5)}° N, {activePhoto.lon.toFixed(5)}° E
+              </span>
+              {activePhoto.sampledColor && (
+                <span className="flex items-center gap-1.5 text-stone-200">
+                  <span
+                    className="w-3.5 h-3.5 rounded border border-white/25 inline-block"
+                    style={{ backgroundColor: activePhoto.sampledColor }}
+                  />
+                  <span>Tinta 30m: {activePhoto.sampledColor}</span>
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.flyToPhoto(activePhoto)}
+                className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-semibold cursor-pointer"
+              >
+                <Navigation className="w-3.5 h-3.5" />
+                <span>Vola alla foto</span>
+              </button>
+              <a
+                href={activePhoto.pageUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 text-stone-200 text-xs border border-white/10"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Fonte</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Active Landmark Selection Banner */}
       {selectedPoi && !loading && (
