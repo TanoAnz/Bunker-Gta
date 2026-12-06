@@ -713,12 +713,19 @@ export class PedestrianSystem {
         nz = -nz;
       }
 
-      if (b.isCommercialGround && bestEdgeLen > 4.2 && this.worldPlaces.shops.length < 160) {
-        const kind = signLabels[b.id % 4];
+      if (b.defaultShop && bestEdgeLen > 4.2 && this.worldPlaces.shops.length < 160) {
+        const shopKindMap: Record<string, (typeof signLabels)[number]> = {
+          bar: 'BAR',
+          panificio: 'PANIFICIO',
+          farmacia: 'FARMACIA',
+          negozio: 'TABACCHI',
+          banca: 'TABACCHI',
+        };
+        const kind = shopKindMap[b.defaultShop.kind] ?? signLabels[b.id % 4];
         const stand = this.resolveBuildingPush(midX + nx * 1.65, midZ + nz * 1.65, 0.72);
         this.worldPlaces.shops.push({
           id: `shop-${b.id}`,
-          name: b.name || shopPretty[kind],
+          name: b.defaultShop.name || b.name || shopPretty[kind],
           kind,
           x: stand.x,
           z: stand.z,

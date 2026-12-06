@@ -64,7 +64,7 @@ function detectSoftwareWebGL(): boolean {
 }
 
 function createFacadeTextures(
-  variant: 'cream-green' | 'ochre-brown' | 'sand-brown' | 'raw-tufo',
+  variant: 'cream-green' | 'ochre-brown' | 'sand-brown' | 'terracotta-green' | 'raw-tufo',
   maxAnisotropy: number
 ): {
   map: THREE.CanvasTexture;
@@ -88,6 +88,7 @@ function createFacadeTextures(
     'cream-green': '#f2eadc',
     'ochre-brown': '#e4c796',
     'sand-brown': '#e9d8b8',
+    'terracotta-green': '#d89b80',
     'raw-tufo': '#a69a8b',
   };
   ctx.fillStyle = baseColors[variant];
@@ -110,7 +111,11 @@ function createFacadeTextures(
   }
 
   const shutterColor =
-    variant === 'cream-green' ? '#36543b' : variant === 'raw-tufo' ? '#4f4943' : '#5e3d28';
+    variant === 'cream-green' || variant === 'terracotta-green'
+      ? '#36543b'
+      : variant === 'raw-tufo'
+      ? '#4f4943'
+      : '#5e3d28';
   const cols = 4;
   const rows = 4;
   const cellW = w / cols;
@@ -1152,6 +1157,7 @@ export class RiesiWorldEngine {
     const texCream = createFacadeTextures('cream-green', maxAniso);
     const texOchre = createFacadeTextures('ochre-brown', maxAniso);
     const texSand = createFacadeTextures('sand-brown', maxAniso);
+    const texTerracotta = createFacadeTextures('terracotta-green', maxAniso);
     const texTufo = createFacadeTextures('raw-tufo', maxAniso);
     const roofMap = createRoofTexture(maxAniso);
 
@@ -1162,6 +1168,7 @@ export class RiesiWorldEngine {
       'plaster-cream': [],
       'plaster-ochre': [],
       'plaster-sand': [],
+      'plaster-terracotta': [],
       'raw-tufo': [],
     };
     const roofGeos: THREE.BufferGeometry[] = [];
@@ -1229,7 +1236,7 @@ export class RiesiWorldEngine {
         domeGeos.push(dome);
       }
 
-      if ((b.hasBalconies || b.isCommercialGround) && b.points.length >= 3) {
+      if ((b.hasBalconies || Boolean(b.defaultShop)) && b.points.length >= 3) {
         let bestEdgeIdx = 0;
         let bestEdgeLen = 0;
         for (let i = 0; i < b.points.length; i++) {
@@ -1276,7 +1283,7 @@ export class RiesiWorldEngine {
             }
           }
 
-          if (b.isCommercialGround && shopSpots.length < 220) {
+          if (b.defaultShop && shopSpots.length < 220) {
             const sx = midX + nx * 0.45;
             const sz = midZ + nz * 0.45;
             const sy = this.terrain.getHeight(sx, sz);
@@ -1303,6 +1310,7 @@ export class RiesiWorldEngine {
       { style: 'plaster-cream', tex: texCream, color: '#ffffff', roughness: 0.84 },
       { style: 'plaster-ochre', tex: texOchre, color: '#ffffff', roughness: 0.86 },
       { style: 'plaster-sand', tex: texSand, color: '#ffffff', roughness: 0.85 },
+      { style: 'plaster-terracotta', tex: texTerracotta, color: '#ffffff', roughness: 0.85 },
       { style: 'raw-tufo', tex: texTufo, color: '#ffffff', roughness: 0.94 },
       { style: 'church', tex: texCream, color: '#f3e7d1', roughness: 0.78 },
       { style: 'chiesa-madre', tex: texCream, color: '#f5ead6', roughness: 0.74 },
