@@ -33,6 +33,20 @@ export function buildStandaloneRiesiHtml(): string {
     .slider-label { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
     input[type="range"] { accent-color: #f59e0b; cursor: pointer; width: 108px; }
     .keys-hint { font-size: 11px; color: #a8a29e; }
+    #edit-banner { display: none; position: fixed; top: 82px; left: 16px; z-index: 24; background: rgba(245, 158, 11, 0.96); color: #1c1917; border-radius: 10px; padding: 8px 13px; font-size: 12px; font-weight: 600; box-shadow: 0 10px 24px rgba(0,0,0,0.4); }
+    #edit-modal { display: none; position: fixed; top: 126px; left: 16px; width: min(360px, calc(100vw - 32px)); z-index: 30; background: rgba(12, 10, 9, 0.96); border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 14px; padding: 14px 16px; box-shadow: 0 18px 40px rgba(0,0,0,0.55); flex-direction: column; gap: 10px; }
+    .edit-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .edit-kicker { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #f59e0b; }
+    .edit-sub { font-size: 13px; font-weight: 600; color: #fafaf9; margin-top: 2px; }
+    .edit-close { background: rgba(255,255,255,0.08); border: none; color: #d6d3d1; border-radius: 6px; padding: 4px 8px; font-size: 12px; cursor: pointer; }
+    .edit-label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: #d6d3d1; }
+    .edit-input { width: 100%; background: #1c1917; border: 1px solid rgba(255,255,255,0.16); border-radius: 8px; padding: 8px 10px; color: #fafaf9; font-size: 13px; outline: none; }
+    .edit-input:focus { border-color: #f59e0b; }
+    .edit-types { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .type-btn { background: rgba(255,255,255,0.07); color: #e7e5e4; border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; padding: 7px 9px; font-size: 11px; font-weight: 500; text-align: left; cursor: pointer; }
+    .type-btn.active { background: #f59e0b; color: #1c1917; border-color: #f59e0b; font-weight: 700; }
+    .edit-actions { display: flex; gap: 8px; padding-top: 4px; }
+    .edit-actions .btn { flex: 1; text-align: center; }
     #loader { position: fixed; inset: 0; background: #0c0a09; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; z-index: 50; padding: 24px; text-align: center; }
     .spinner { width: 38px; height: 38px; border: 3px solid rgba(245,158,11,0.2); border-top-color: #f59e0b; border-radius: 50%; animation: spin 0.9s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
@@ -55,11 +69,39 @@ export function buildStandaloneRiesiHtml(): string {
   <div id="hud-top">
     <div class="brand-box">
       <div class="brand-title">Riesi 3D Open World</div>
-      <div class="brand-meta" id="telemetry">37.2814° N, 14.0825° E · Piazza Garibaldi</div>
+      <div class="brand-meta" id="telemetry">37.2844° N, 14.0828° E · Piazza Garibaldi</div>
     </div>
     <div class="search-box">
       <input id="search-input" class="search-input" type="text" placeholder="Cerca via, piazza, chiesa o luogo..." autocomplete="off" />
       <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <div id="edit-banner">Modalità Modifica Edificio: clicca su un edificio per aggiungere o rimuovere un negozio</div>
+  <div id="edit-modal">
+    <div class="edit-head">
+      <div>
+        <div class="edit-kicker">Piano Terra Edificio</div>
+        <div class="edit-sub" id="edit-status">Abitazione residenziale</div>
+      </div>
+      <button class="edit-close" id="close-edit-btn">Chiudi</button>
+    </div>
+    <label class="edit-label">
+      <span>Nome reale sull'insegna</span>
+      <input id="edit-shop-name" class="edit-input" type="text" placeholder="Es. Bar Naif, Farmacia Verso..." autocomplete="off" />
+    </label>
+    <div class="edit-label">
+      <span>Tipologia attività</span>
+      <div class="edit-types" id="edit-type-btns">
+        <button class="type-btn active" data-kind="bar">Bar con tavolini</button>
+        <button class="type-btn" data-kind="negozio">Negozio / Vetrina</button>
+        <button class="type-btn" data-kind="panificio">Panificio / Alimentari</button>
+        <button class="type-btn" data-kind="farmacia">Farmacia / Servizi</button>
+      </div>
+    </div>
+    <div class="edit-actions">
+      <button class="btn active" id="save-shop-btn">Salva Negozio</button>
+      <button class="btn" id="res-shop-btn">Rimuovi (Abitazione)</button>
     </div>
   </div>
 
@@ -69,6 +111,7 @@ export function buildStandaloneRiesiHtml(): string {
       <div class="dock-row">
         <div class="btn-group" id="teleport-btns"></div>
         <div class="btn-group">
+          <button class="btn" id="mode-edit">Modifica Edifici</button>
           <button class="btn active" id="mode-aerial">Vista Aerea / Libera</button>
           <button class="btn" id="mode-street">Vista Strada</button>
         </div>
@@ -92,7 +135,7 @@ export function buildStandaloneRiesiHtml(): string {
   <div id="loader">
     <div class="spinner"></div>
     <div id="loader-title">Ricostruzione 3D di Riesi</div>
-    <div id="loader-status">Inizializzazione coordinate Piazza Garibaldi (37.2814° N, 14.0825° E)...</div>
+    <div id="loader-status">Inizializzazione coordinate Piazza Garibaldi (37.2844° N, 14.0828° E)...</div>
     <button id="retry-btn">Riprova caricamento</button>
   </div>
 
@@ -102,9 +145,24 @@ export function buildStandaloneRiesiHtml(): string {
     import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
     import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-    const LAT0 = 37.2814, LON0 = 14.0825, M_LAT = 110946, M_LON = 111320 * Math.cos(LAT0 * Math.PI / 180);
+    const LAT0 = 37.2844, LON0 = 14.0828, M_LAT = 110946, M_LON = 111320 * Math.cos(LAT0 * Math.PI / 180);
     const latLonToLocal = (lat, lon) => ({ x: (lon - LON0) * M_LON, z: -(lat - LAT0) * M_LAT });
     const localToLatLon = (x, z) => ({ lat: LAT0 - z / M_LAT, lon: LON0 + x / M_LON });
+
+    // =========================================================================
+    // NEGOZI_REALI_RIESI — Lista dei soli negozi e locali reali di Riesi.
+    // Modifica o aggiungi qui attivita reali (nome, tipo, lat/lon o via).
+    // Tipi supportati: 'bar' | 'negozio' | 'farmacia' | 'banca' | 'panificio'
+    // =========================================================================
+    const NEGOZI_REALI_RIESI = [
+      { nome: 'Bar Naif', tipo: 'bar', lat: 37.28455, lon: 14.08301, via: 'Piazza Garibaldi' },
+      { nome: 'Bar Cin Cin Rindone', tipo: 'bar', lat: 37.28409, lon: 14.08241, via: 'Piazza Garibaldi' },
+      { nome: 'Farmacia Verso', tipo: 'farmacia', lat: 37.28381, lon: 14.08369, via: 'Via Roma' },
+      { nome: 'Tabacchi - Riv. N.3', tipo: 'negozio', lat: 37.28332, lon: 14.08241, via: 'Corso Vittorio Emanuele' },
+      { nome: 'Panificio Don Bosco', tipo: 'panificio', lat: 37.28096, lon: 14.08129, via: 'Via Restivo Gallo' },
+      { nome: 'Farmacia Verso Centro', tipo: 'farmacia', lat: 37.28295, lon: 14.08099, via: 'Corso Vittorio Emanuele' }
+    ];
+    const SHOP_STORAGE_KEY = 'riesi3d_building_edits_v1';
 
     const loaderEl = document.getElementById('loader'), statusEl = document.getElementById('loader-status'), retryBtn = document.getElementById('retry-btn');
     const setStatus = msg => { statusEl.textContent = msg; };
@@ -201,9 +259,11 @@ export function buildStandaloneRiesiHtml(): string {
         'way["leisure"="garden"](around:' + r + ',' + LAT0 + ',' + LON0 + ');' +
         'way["landuse"="grass"](around:' + r + ',' + LAT0 + ',' + LON0 + ');' +
         'node["amenity"](around:' + r + ',' + LAT0 + ',' + LON0 + ');' +
+        'node["shop"](around:' + r + ',' + LAT0 + ',' + LON0 + ');' +
         'node["historic"](around:' + r + ',' + LAT0 + ',' + LON0 + ');' +
         'node["tourism"](around:' + r + ',' + LAT0 + ',' + LON0 + ');' +
         'way["amenity"](around:' + r + ',' + LAT0 + ',' + LON0 + ');' +
+        'way["shop"](around:' + r + ',' + LAT0 + ',' + LON0 + ');' +
         'way["historic"](around:' + r + ',' + LAT0 + ',' + LON0 + ');' +
         ');out body;>;out skel qt;';
 
@@ -224,7 +284,7 @@ export function buildStandaloneRiesiHtml(): string {
       for (const el of data.elements) {
         if (el.type === 'node') {
           nodes.set(el.id, el);
-          if (el.tags && (el.tags.name || el.tags.amenity || el.tags.historic || el.tags.tourism)) poiNodes.push(el);
+          if (el.tags && (el.tags.name || el.tags.amenity || el.tags.shop || el.tags.historic || el.tags.tourism)) poiNodes.push(el);
         } else if (el.type === 'way') {
           waysMap.set(el.id, el); ways.push(el);
         } else if (el.type === 'relation') {
@@ -235,8 +295,35 @@ export function buildStandaloneRiesiHtml(): string {
       const centroid = pts => pts.reduce((a, p) => ({ x: a.x + p.x / pts.length, z: a.z + p.z / pts.length }), { x: 0, z: 0 });
       const areaApprox = pts => { let a = 0; for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; a += p.x * q.z - q.x * p.z; } return Math.abs(a) * 0.5; };
       const hash = id => { const s = Math.sin(id * 12.9898 + 78.233) * 43758.5453; return s - Math.floor(s); };
+      const classifyOsmShop = tags => {
+        const shop = (tags.shop || '').trim().toLowerCase(), am = (tags.amenity || '').trim().toLowerCase();
+        const isAm = /^(cafe|bar|restaurant|pharmacy|bank|bakery|post_office|supermarket)$/.test(am);
+        if (!shop && !isAm) return null;
+        let kind = 'negozio', fb = 'Negozio';
+        if (am === 'cafe' || am === 'bar' || am === 'restaurant') { kind = 'bar'; fb = am === 'restaurant' ? 'Ristorante' : 'Bar'; }
+        else if (am === 'pharmacy') { kind = 'farmacia'; fb = 'Farmacia'; }
+        else if (am === 'post_office') { kind = 'farmacia'; fb = 'Poste Italiane'; }
+        else if (am === 'bank') { kind = 'banca'; fb = 'Banca'; }
+        else if (am === 'bakery' || am === 'supermarket' || /^(bakery|supermarket|butcher|greengrocer|cheese|pastry|deli|convenience|food)$/.test(shop)) {
+          kind = 'panificio'; fb = (shop === 'supermarket' || am === 'supermarket') ? 'Supermercato' : shop === 'butcher' ? 'Macelleria' : shop === 'greengrocer' ? 'Ortofrutta' : (shop === 'bakery' || am === 'bakery') ? 'Panificio' : 'Alimentari';
+        } else if (shop === 'tobacco') fb = 'Tabacchi';
+        else if (shop === 'clothes' || shop === 'shoes') fb = 'Abbigliamento';
+        else if (shop === 'hardware') fb = 'Ferramenta';
+        else if (shop === 'florist') fb = 'Fiorista';
+        return { kind, name: (tags.name || '').trim() || fb };
+      };
+      const findNearestEdge = (pts, target) => {
+        let bestI = 0, bestD = Infinity;
+        for (let i = 0; i < pts.length; i++) {
+          const a = pts[i], b = pts[(i + 1) % pts.length];
+          if (Math.hypot(b.x - a.x, b.z - a.z) < 3.2) continue;
+          const d = ptSegDistSq(target, a, b);
+          if (d < bestD) { bestD = d; bestI = i; }
+        }
+        return bestI;
+      };
 
-      const buildings = [], roads = [], plazas = [], pois = [], seenPoi = new Set(), seenWays = new Set(), mainSegs = [];
+      const buildings = [], roads = [], roadRefs = [], plazas = [], pois = [], seenPoi = new Set(), seenWays = new Set(), mainSegs = [];
       const addPoi = (name, cat, x, z) => {
         const k = cat + ':' + name.toLowerCase();
         if (seenPoi.has(k)) return;
@@ -253,6 +340,8 @@ export function buildStandaloneRiesiHtml(): string {
             const isRoma = /via\\s+roma/i.test(name);
             const isSteps = hw === 'steps';
             const isMain = isCorso || isRoma || hw === 'primary' || hw === 'primary_link' || hw === 'trunk';
+            const mid = pts[Math.floor(pts.length / 2)];
+            const isPiazzaPerimeter = /piazza\\s+garibaldi|pasqualino/i.test(name) || pts.some(p => Math.hypot(p.x, p.z) < 62);
             const cls = isSteps ? 'steps'
               : isCorso ? 'corso'
               : isRoma || hw === 'primary' || hw === 'primary_link' || hw === 'trunk' ? 'primary'
@@ -262,9 +351,10 @@ export function buildStandaloneRiesiHtml(): string {
               : (hw === 'footway' || hw === 'path' || hw === 'cycleway' || hw === 'service' || hw === 'track') ? 'service'
               : 'residential';
             const width = isSteps ? 3.4 : isCorso ? 10.2 : cls === 'primary' ? 9.2 : cls === 'secondary' ? 7.8 : cls === 'tertiary' ? 6.6 : cls === 'pedestrian' ? 6.0 : (hw === 'service' || hw === 'track') ? 4.0 : cls === 'service' ? 3.2 : 5.5;
-            roads.push({ pts, width, cls, isMain, oneway: t.oneway === 'yes' || t.oneway === '1' });
+            roads.push({ pts, width, cls, isMain, isPiazzaPerimeter, oneway: t.oneway === 'yes' || t.oneway === '1' });
+            if (name) roadRefs.push({ name, pts });
             if (isMain) for (let i = 0; i < pts.length - 1; i++) mainSegs.push({ a: pts[i], b: pts[i + 1] });
-            if (name) { const mid = pts[Math.floor(pts.length / 2)]; addPoi(name, /piazza/i.test(name) ? 'piazza' : 'via', mid.x, mid.z); }
+            if (name) addPoi(name, /piazza/i.test(name) ? 'piazza' : 'via', mid.x, mid.z);
           }
         }
         if (t.place === 'square' || t.leisure === 'park' || t.leisure === 'garden' || t.landuse === 'grass') {
@@ -284,14 +374,14 @@ export function buildStandaloneRiesiHtml(): string {
         const isHistoricCore = d < 540;
         const isMun = am === 'townhall' || /municipio|palazzo\\s+di\\s+citt|comune\\s+di\\s+riesi/i.test(name);
         const isChurch = tags.building === 'church' || tags.building === 'cathedral' || tags.building === 'chapel' || am === 'place_of_worship' || /chiesa|santuario|cappella|crocifisso|bosco/i.test(name);
-        const isMadre = /catena|chiesa\\s+madre|matrice/i.test(name) || (isChurch && d < 130 && c.x > -20 && c.z < 35);
+        const isMadre = /catena|chiesa\\s+madre|matrice/i.test(name) || (isChurch && c.x < 15 && Math.abs(c.z) < 65);
 
         let style = 'cream';
         if (isMun) style = 'municipio';
         else if (isMadre) style = 'chiesa-madre';
         else if (isChurch) style = 'church';
-        else if (isHistoricCore) style = r < 0.34 ? 'cream' : r < 0.64 ? 'ochre' : r < 0.88 ? 'sand' : 'tufo';
-        else style = r < 0.32 ? 'tufo' : r < 0.58 ? 'cream' : r < 0.8 ? 'sand' : 'ochre';
+        else if (isHistoricCore) style = r < 0.30 ? 'cream' : r < 0.58 ? 'ochre' : r < 0.78 ? 'sand' : r < 0.90 ? 'terracotta' : 'tufo';
+        else style = r < 0.32 ? 'tufo' : r < 0.56 ? 'cream' : r < 0.76 ? 'sand' : r < 0.89 ? 'ochre' : 'terracotta';
 
         let lv = parseFloat(tags['building:levels'] || '0') || 0;
         let h = parseFloat((tags.height || tags['building:height'] || '').replace(/[^\\d.]/g, '')) || 0;
@@ -304,8 +394,10 @@ export function buildStandaloneRiesiHtml(): string {
           h = lv * (isHistoricCore ? 3.25 : 3.05) + 0.55 + r * 0.65;
         }
         const near = nearMain(c), special = isChurch || isMadre || isMun;
-        buildings.push({ id, pts, h, lv: lv || Math.round(h / 3.2), style, center: c, balconies: !special && lv >= 2 && (near || isHistoricCore), shop: !special && near });
+        const bShop = !special ? classifyOsmShop(tags) : null;
+        buildings.push({ id, pts, h, lv: lv || Math.round(h / 3.2), style, center: c, balconies: !special && lv >= 2 && (near || isHistoricCore), defaultShop: bShop ? { name: bShop.name, kind: bShop.kind, source: 'osm' } : null });
         if (name) addPoi(name, (isChurch || isMadre) ? 'chiesa' : isMun ? 'servizio' : 'edificio', c.x, c.z);
+        if (bShop) addPoi(bShop.name, 'servizio', c.x, c.z);
       };
 
       for (const rel of rels) {
@@ -323,15 +415,49 @@ export function buildStandaloneRiesiHtml(): string {
         if (nearCh.length) { nearCh[0].style = 'chiesa-madre'; nearCh[0].h = Math.max(nearCh[0].h, 18); cmBuilding = nearCh[0]; }
       }
 
+      const nonSpecial = buildings.filter(b => b.style !== 'chiesa-madre' && b.style !== 'church' && b.style !== 'municipio');
       for (const n of poiNodes) {
-        if (!n.tags?.name) continue;
         const p = latLonToLocal(n.lat, n.lon);
-        addPoi(n.tags.name, n.tags.amenity === 'place_of_worship' ? 'chiesa' : 'luogo', p.x, p.z);
+        if (n.tags?.name) addPoi(n.tags.name, n.tags.amenity === 'place_of_worship' ? 'chiesa' : 'luogo', p.x, p.z);
+        const shopCls = n.tags ? classifyOsmShop(n.tags) : null;
+        if (shopCls) {
+          let bestB = null, bestD = 28;
+          for (const b of nonSpecial) {
+            const d = Math.hypot(b.center.x - p.x, b.center.z - p.z);
+            if (d < bestD) { bestD = d; bestB = b; }
+          }
+          if (bestB && !bestB.defaultShop) {
+            bestB.defaultShop = { name: shopCls.name, kind: shopCls.kind, source: 'osm', edgeIdx: findNearestEdge(bestB.pts, p) };
+            addPoi(shopCls.name, 'servizio', bestB.center.x, bestB.center.z);
+          }
+        }
+      }
+
+      for (const entry of NEGOZI_REALI_RIESI) {
+        let target = null;
+        if (typeof entry.lat === 'number' && typeof entry.lon === 'number') target = latLonToLocal(entry.lat, entry.lon);
+        else if (entry.via) {
+          const rx = new RegExp(entry.via.replace(/[.*+?^$(){}|[\\]\\\\]/g, '\\\\$&'), 'i');
+          const rMatch = roadRefs.find(rr => rx.test(rr.name));
+          if (rMatch && rMatch.pts.length) target = rMatch.pts[Math.floor(rMatch.pts.length / 2)];
+        }
+        if (!target) continue;
+        let bestB = null, bestD = 38;
+        for (const b of nonSpecial) {
+          const d = Math.hypot(b.center.x - target.x, b.center.z - target.z);
+          if (d < bestD) { bestD = d; bestB = b; }
+        }
+        if (bestB) {
+          bestB.defaultShop = { name: entry.nome, kind: entry.tipo, source: 'lista', edgeIdx: findNearestEdge(bestB.pts, target) };
+          addPoi(entry.nome, 'servizio', bestB.center.x, bestB.center.z);
+        }
       }
 
       const findPoi = re => pois.find(p => re.test(p.name));
-      const pgCenter = findPoi(/piazza\\s+garibaldi/i) || { x: 0, z: 0 };
-      const cmCenter = cmBuilding ? cmBuilding.center : { x: pgCenter.x + 26, z: pgCenter.z - 28 };
+      const pgPlaza = plazas.find(pl => !pl.park && (/garibaldi/i.test(pl.name || '') || Math.hypot(pl.center.x, pl.center.z) < 42));
+      const pgCenter = pgPlaza ? pgPlaza.center : (findPoi(/piazza\\s+garibaldi/i) || { x: 0, z: 0 });
+      const pgPoly = pgPlaza ? pgPlaza.pts : null;
+      const cmCenter = cmBuilding ? cmBuilding.center : { x: pgCenter.x - 28, z: pgCenter.z + 5 };
       const munMatch = findPoi(/municipio|palazzo\\s+di\\s+citt|comune\\s+di\\s+riesi/i);
       const munCenter = munMatch ? { x: munMatch.x, z: munMatch.z } : { x: pgCenter.x - 32, z: pgCenter.z - 12 };
       const parkObj = plazas.find(pl => pl.park);
@@ -349,10 +475,9 @@ export function buildStandaloneRiesiHtml(): string {
       addPoi('Chiesa SS. Crocifisso', 'chiesa', crocCenter.x, crocCenter.z);
       addPoi('Chiesa S. Giovanni Bosco', 'chiesa', sgbCenter.x, sgbCenter.z);
       addPoi('Belvedere (Affaccio su Trabia)', 'panorama', belvedereCenter.x, belvedereCenter.z);
-      addPoi('Monumento ai Caduti', 'monumento', pgCenter.x - 10, pgCenter.z + 6);
       pois.sort((a, b) => a.name.localeCompare(b.name, 'it'));
 
-      return { buildings, roads, plazas, pois, pgCenter, cmCenter, munCenter, villaCenter, crocCenter, sgbCenter, belvedereCenter };
+      return { buildings, roads, plazas, pois, pgCenter, pgPoly, cmCenter, cmFootprint: cmBuilding || null, munCenter, villaCenter, crocCenter, sgbCenter, belvedereCenter };
     }
 
     function safeMerge(geos) {
@@ -444,23 +569,36 @@ export function buildStandaloneRiesiHtml(): string {
       const ctx = c.getContext('2d');
       const ec = document.createElement('canvas'); ec.width = 256; ec.height = 256;
       const ectx = ec.getContext('2d'); ectx.fillStyle = '#000'; ectx.fillRect(0, 0, 256, 256);
-      const base = { cream: '#f2eadc', ochre: '#e4c796', sand: '#e9d8b8', tufo: '#a69a8b' }[variant];
+      const base = { cream: '#f0e7d6', ochre: '#e3c087', sand: '#e4d1af', terracotta: '#d89b80', tufo: '#a69a8b', ashlar: '#cbb38c' }[variant];
       ctx.fillStyle = base; ctx.fillRect(0, 0, 256, 256);
       if (variant === 'tufo') {
         for (let y = 0; y < 256; y += 16) { ctx.fillStyle = y % 64 === 0 ? '#7c766e' : 'rgba(135,92,66,0.25)'; ctx.fillRect(0, y, 256, y % 64 === 0 ? 7 : 12); }
         for (let x = 0; x < 256; x += 64) { ctx.fillStyle = '#7e7870'; ctx.fillRect(x, 0, 6, 256); }
-      }
-      const shCol = variant === 'cream' ? '#36543b' : variant === 'tufo' ? '#4f4943' : '#5e3d28';
-      for (let r = 0; r < 4; r++) {
-        ctx.fillStyle = variant === 'tufo' ? '#6e6860' : 'rgba(155,136,112,0.32)'; ctx.fillRect(0, r * 64, 256, 4);
-        for (let col = 0; col < 4; col++) {
-          const x = col * 64 + 17, y = r * 64 + 13, w = 29, h = 37;
-          if (variant !== 'tufo') { ctx.fillStyle = shCol; ctx.fillRect(x - 6, y, 5, h); ctx.fillRect(x + w + 1, y, 5, h); }
-          ctx.fillStyle = '#222b33'; ctx.fillRect(x, y, w, h);
-          if ((r * 7 + col * 11) % 3 !== 0) { ectx.fillStyle = '#ffd078'; ectx.fillRect(x + 2, y + 2, w - 4, h - 4); }
+      } else if (variant === 'ashlar') {
+        const rh = 24;
+        for (let y = 0; y < 256; y += rh) {
+          const sh = (Math.floor(y / rh) % 2) * 26;
+          for (let x = -48; x < 304; x += 52) {
+            const tone = 188 + Math.floor(((x * 17 + y * 31) & 15) * 1.4);
+            ctx.fillStyle = 'rgb(' + tone + ',' + (tone - 22) + ',' + (tone - 52) + ')';
+            ctx.fillRect(x + sh + 1, y + 1, 50, rh - 2);
+          }
+          ctx.fillStyle = 'rgba(110,88,60,0.34)'; ctx.fillRect(0, y, 256, 1.5);
         }
       }
-      const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.wrapS = map.wrapT = THREE.RepeatWrapping; map.repeat.set(0.16, 0.13);
+      const shCol = (variant === 'cream' || variant === 'terracotta') ? '#2f4b35' : variant === 'tufo' ? '#4f4943' : '#4d3627';
+      if (variant !== 'ashlar') {
+        for (let r = 0; r < 4; r++) {
+          ctx.fillStyle = variant === 'tufo' ? '#6e6860' : 'rgba(150,132,108,0.42)'; ctx.fillRect(0, r * 64, 256, 4);
+          for (let col = 0; col < 4; col++) {
+            const x = col * 64 + 17, y = r * 64 + 13, w = 29, h = 37;
+            if (variant !== 'tufo') { ctx.fillStyle = shCol; ctx.fillRect(x - 6, y, 5, h); ctx.fillRect(x + w + 1, y, 5, h); }
+            ctx.fillStyle = '#202830'; ctx.fillRect(x, y, w, h);
+            if ((r * 7 + col * 11) % 3 !== 0) { ectx.fillStyle = '#ffd078'; ectx.fillRect(x + 2, y + 2, w - 4, h - 4); }
+          }
+        }
+      }
+      const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.wrapS = map.wrapT = THREE.RepeatWrapping; map.repeat.set(variant === 'ashlar' ? 0.22 : 0.16, variant === 'ashlar' ? 0.22 : 0.13);
       const em = new THREE.CanvasTexture(ec); em.colorSpace = THREE.SRGBColorSpace; em.wrapS = em.wrapT = THREE.RepeatWrapping; em.repeat.set(0.16, 0.13);
       return { map, em };
     }
@@ -476,14 +614,25 @@ export function buildStandaloneRiesiHtml(): string {
         }
         ctx.fillStyle = 'rgba(248,248,245,0.72)'; ctx.fillRect(123, 10, 10, 82); ctx.fillRect(123, 138, 10, 82);
         ctx.fillStyle = 'rgba(235,235,230,0.35)'; ctx.fillRect(6, 0, 4, 256); ctx.fillRect(246, 0, 4, 256);
+      } else if (kind === 'cobble') {
+        ctx.fillStyle = '#5f6368'; ctx.fillRect(0, 0, 256, 256);
+        const rh = 16, cw = 24;
+        for (let y = 0; y < 256; y += rh) {
+          const off = (Math.floor(y / rh) % 2) * (cw * 0.5);
+          for (let x = -cw; x < 256 + cw; x += cw) {
+            const v = 96 + Math.floor(Math.random() * 24);
+            ctx.fillStyle = 'rgb(' + v + ',' + (v + 2) + ',' + (v + 4) + ')';
+            ctx.fillRect(x + off + 1, y + 1, cw - 2, rh - 2);
+          }
+        }
       } else {
-        ctx.fillStyle = kind === 'piazza' ? '#d8ceb9' : '#c7bda8'; ctx.fillRect(0, 0, 256, 256);
+        ctx.fillStyle = kind === 'piazza' ? '#95989c' : '#c7bda8'; ctx.fillRect(0, 0, 256, 256);
         const rh = kind === 'piazza' ? 24 : 20, cw = kind === 'piazza' ? 36 : 30;
         for (let y = 0; y < 256; y += rh) {
           const off = (Math.floor(y / rh) % 2) * (cw * 0.5);
           for (let x = -cw; x < 256 + cw; x += cw) {
-            const v = (kind === 'piazza' ? 202 : 184) + Math.floor(Math.random() * 20);
-            ctx.fillStyle = 'rgb(' + v + ',' + (v - 8) + ',' + (v - 18) + ')';
+            const v = (kind === 'piazza' ? 148 : 184) + Math.floor(Math.random() * 18);
+            ctx.fillStyle = kind === 'piazza' ? 'rgb(' + v + ',' + v + ',' + (v - 2) + ')' : 'rgb(' + v + ',' + (v - 8) + ',' + (v - 18) + ')';
             ctx.fillRect(x + off + 1.5, y + 1.5, cw - 3, rh - 3);
           }
         }
@@ -492,19 +641,81 @@ export function buildStandaloneRiesiHtml(): string {
       return tex;
     }
 
-    function makeShopSignTex(label) {
+    function makePiazzaGaribaldiTex() {
+      const sz = 512, c = document.createElement('canvas'); c.width = sz; c.height = sz;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#7b7f84'; ctx.fillRect(0, 0, sz, sz);
+      for (let y = 0; y < sz; y += 16) for (let x = 0; x < sz; x += 16) {
+        const v = 122 + ((x * 7 + y * 13) % 19) - 9;
+        ctx.fillStyle = 'rgb(' + v + ',' + (v + 1) + ',' + (v + 2) + ')';
+        ctx.fillRect(x + 1, y + 1, 14, 14);
+      }
+      const band = (x1, y1, x2, y2, w) => {
+        ctx.strokeStyle = '#62666b'; ctx.lineWidth = w + 5; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+        ctx.strokeStyle = '#dfd7c6'; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      };
+      ctx.lineCap = 'square';
+      band(0, 0, sz, sz, 28); band(sz, 0, 0, sz, 28);
+      band(sz * 0.5, 0, sz, sz * 0.5, 24); band(0, sz * 0.5, sz * 0.5, sz, 24);
+      band(sz * 0.5, 0, 0, sz * 0.5, 24); band(sz, sz * 0.5, sz * 0.5, sz, 24);
+      band(0, sz * 0.5, sz, sz * 0.5, 20); band(sz * 0.5, 0, sz * 0.5, sz, 20);
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      return tex;
+    }
+
+    function pointInPoly(px, pz, pts) {
+      let inside = false;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const xi = pts[i].x, zi = pts[i].z, xj = pts[j].x, zj = pts[j].z;
+        if ((zi > pz) !== (zj > pz) && px < ((xj - xi) * (pz - zi)) / (zj - zi + 1e-9) + xi) inside = !inside;
+      }
+      return inside;
+    }
+
+    const signTexCache = new Map();
+    function makeRealShopSignTex(label, kind) {
+      const text = (label || 'Attività').trim(), key = kind + ':' + text;
+      if (signTexCache.has(key)) return signTexCache.get(key);
       const c = document.createElement('canvas'); c.width = 256; c.height = 64;
       const ctx = c.getContext('2d');
-      const pal = {
-        BAR: { bg: '#3f2214', fg: '#fbbf24', bd: '#d97706' },
-        TABACCHI: { bg: '#1e3a8a', fg: '#ffffff', bd: '#93c5fd' },
-        PANIFICIO: { bg: '#78350f', fg: '#fef3c7', bd: '#f59e0b' },
-        FARMACIA: { bg: '#14532d', fg: '#ffffff', bd: '#4ade80' }
-      }[label];
+      const isNaif = kind === 'NAIF' || /naif/i.test(text);
+      const pal = isNaif ? { bg: '#141416', fg: '#f8fafc', bd: '#f59e0b' } : ({
+        bar: { bg: '#3f2214', fg: '#fbbf24', bd: '#d97706' },
+        negozio: { bg: '#1e3a8a', fg: '#ffffff', bd: '#93c5fd' },
+        panificio: { bg: '#78350f', fg: '#fef3c7', bd: '#f59e0b' },
+        farmacia: { bg: '#14532d', fg: '#ffffff', bd: '#4ade80' },
+        banca: { bg: '#1f2937', fg: '#f8fafc', bd: '#eab308' }
+      }[kind] || { bg: '#1e3a8a', fg: '#ffffff', bd: '#93c5fd' });
       ctx.fillStyle = pal.bg; ctx.fillRect(0, 0, 256, 64);
       ctx.strokeStyle = pal.bd; ctx.lineWidth = 4; ctx.strokeRect(4, 4, 248, 56);
-      ctx.fillStyle = pal.fg; ctx.font = 'bold 30px system-ui, sans-serif';
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, 128, 33);
+      const isPharm = kind === 'farmacia' && /farmaci/i.test(text);
+      const tx = isPharm ? 142 : 128, maxW = isPharm ? 186 : 228;
+      if (isPharm) { ctx.fillStyle = '#4ade80'; ctx.fillRect(22, 18, 10, 28); ctx.fillRect(13, 27, 28, 10); }
+      ctx.fillStyle = pal.fg; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      let fs = isNaif ? 32 : 27;
+      const setFont = sz => { ctx.font = isNaif ? 'italic bold ' + sz + 'px Georgia, serif' : 'bold ' + sz + 'px system-ui, sans-serif'; };
+      setFont(fs);
+      while (ctx.measureText(text).width > maxW && fs > 14) { fs -= 2; setFont(fs); }
+      if (ctx.measureText(text).width > maxW && text.includes(' ')) {
+        const w = text.split(/\\s+/), mid = Math.ceil(w.length / 2);
+        ctx.font = 'bold 17px system-ui, sans-serif';
+        ctx.fillText(w.slice(0, mid).join(' '), tx, 22, maxW);
+        ctx.fillText(w.slice(mid).join(' '), tx, 44, maxW);
+      } else ctx.fillText(text, tx, 33, maxW);
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+      signTexCache.set(key, tex);
+      return tex;
+    }
+
+    function makePlaqueTex(text) {
+      const c = document.createElement('canvas'); c.width = 256; c.height = 96;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#ece6da'; ctx.fillRect(0, 0, 256, 96);
+      ctx.strokeStyle = '#78716c'; ctx.lineWidth = 6; ctx.strokeRect(6, 6, 244, 84);
+      ctx.fillStyle = '#1e3a8a'; ctx.fillRect(22, 28, 18, 24);
+      ctx.fillStyle = '#eab308'; ctx.fillRect(26, 33, 10, 14);
+      ctx.fillStyle = '#292524'; ctx.font = 'bold 24px Georgia, serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, 144, 49);
       const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; return tex;
     }
 
@@ -516,6 +727,16 @@ export function buildStandaloneRiesiHtml(): string {
         ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 6; ctx.strokeRect(16, 16, 96, 96);
         ctx.fillStyle = '#ffffff'; ctx.fillRect(54, 48, 20, 48);
         ctx.beginPath(); ctx.moveTo(64, 26); ctx.lineTo(90, 54); ctx.lineTo(38, 54); ctx.closePath(); ctx.fill();
+      } else if (kind === 'pedestrian') {
+        ctx.fillStyle = '#1d4ed8'; ctx.beginPath(); ctx.arc(64, 64, 54, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 5; ctx.stroke();
+        ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(64, 38, 9, 0, Math.PI * 2); ctx.fill();
+        ctx.fillRect(58, 48, 12, 32); ctx.fillRect(48, 76, 10, 24); ctx.fillRect(68, 76, 10, 24);
+      } else if (kind === 'busstop') {
+        ctx.fillStyle = '#d6d3d1'; ctx.fillRect(14, 14, 100, 100);
+        ctx.strokeStyle = '#44403c'; ctx.lineWidth = 5; ctx.strokeRect(16, 16, 96, 96);
+        ctx.fillStyle = '#1c1917'; ctx.font = 'bold 20px system-ui, sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText('fermata', 64, 52); ctx.fillText('bus', 64, 80);
       } else {
         ctx.fillStyle = '#dc2626'; ctx.beginPath(); ctx.arc(64, 64, 54, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = '#ffffff'; ctx.fillRect(26, 54, 76, 20);
@@ -523,11 +744,83 @@ export function buildStandaloneRiesiHtml(): string {
       const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; return tex;
     }
 
-    function addChurchMonument(scene, terrain, pos, lookAt, scale, towerSide, domed) {
+    function computeChiesaMadrePose(osm, piazzaAxisAngle) {
+      const pg = osm.pgCenter, cm = osm.cmCenter, fp = osm.cmFootprint, fallbackRotY = piazzaAxisAngle + Math.PI * 0.5;
+      if (fp && fp.pts && fp.pts.length >= 3) {
+        let bestScore = -Infinity, bestMid = null, bestN = null;
+        for (let i = 0; i < fp.pts.length; i++) {
+          const a = fp.pts[i], b = fp.pts[(i + 1) % fp.pts.length], dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz);
+          if (len < 4) continue;
+          const mid = { x: (a.x + b.x) * 0.5, z: (a.z + b.z) * 0.5 };
+          let nx = dz / len, nz = -dx / len;
+          const toPgX = pg.x - mid.x, toPgZ = pg.z - mid.z, distPg = Math.hypot(toPgX, toPgZ) || 1;
+          let dot = (nx * toPgX + nz * toPgZ) / distPg;
+          if (dot < 0) { nx = -nx; nz = -nz; dot = -dot; }
+          if (dot < 0.55) continue;
+          const score = len * dot - distPg * 0.65;
+          if (score > bestScore) { bestScore = score; bestMid = mid; bestN = { x: nx, z: nz }; }
+        }
+        if (bestMid && bestN) {
+          return { anchorPos: { x: bestMid.x - bestN.x * 6.9, z: bestMid.z - bestN.z * 6.9 }, frontMid: bestMid, rotY: Math.atan2(bestN.x, bestN.z) };
+        }
+      }
+      return { anchorPos: cm, frontMid: { x: cm.x + Math.sin(fallbackRotY) * 6.9, z: cm.z + Math.cos(fallbackRotY) * 6.9 }, rotY: fallbackRotY };
+    }
+
+    function addChurchMonument(scene, terrain, pos, lookAt, scale, towerSide, domed, isMadre, cmPose) {
+      const placePos = isMadre && cmPose ? cmPose.anchorPos : pos;
       const g = new THREE.Group();
-      g.position.set(pos.x, terrain.getHeight(pos.x, pos.z), pos.z);
-      g.rotation.y = Math.atan2(lookAt.x - pos.x, lookAt.z - pos.z);
+      g.position.set(placePos.x, terrain.getHeight(placePos.x, placePos.z), placePos.z);
+      g.rotation.y = isMadre && cmPose ? cmPose.rotY : Math.atan2(lookAt.x - placePos.x, lookAt.z - placePos.z);
       g.scale.setScalar(scale);
+
+      if (isMadre) {
+        const ashTex = makeFacadeTex('ashlar').map;
+        const ashMat = new THREE.MeshStandardMaterial({ map: ashTex, color: '#eadbc2', roughness: 0.82 });
+        const tMat = new THREE.MeshStandardMaterial({ color: '#dccab0', roughness: 0.72 });
+        const mMat = new THREE.MeshStandardMaterial({ color: '#f1efe9', roughness: 0.45 });
+        const wMat = new THREE.MeshStandardMaterial({ color: '#462a18', roughness: 0.74 });
+        const bMat = new THREE.MeshStandardMaterial({ color: '#b75d45', roughness: 0.8 });
+        const iMat = new THREE.MeshStandardMaterial({ color: '#1b1d20', roughness: 0.45, metalness: 0.78 });
+        const lfMat = new THREE.MeshStandardMaterial({ color: '#4d7c3f', roughness: 0.76 });
+
+        const nave = new THREE.Mesh(new THREE.BoxGeometry(13.8, 15.2, 20), ashMat); nave.position.set(0, 7.6, -4.4); nave.castShadow = nave.receiveShadow = true;
+        const fac = new THREE.Mesh(new THREE.BoxGeometry(14.4, 16.8, 2.2), ashMat); fac.position.set(0, 8.4, 5.8); fac.castShadow = fac.receiveShadow = true;
+        const corn = new THREE.Mesh(new THREE.BoxGeometry(15.1, 0.95, 2.65), tMat); corn.position.set(0, 16.65, 5.9);
+        const crest = new THREE.Mesh(new THREE.BoxGeometry(5.8, 1.35, 1.4), tMat); crest.position.set(0, 17.7, 5.75);
+        g.add(nave, fac, corn, crest);
+
+        for (const px of [-6.1, -2.2, 2.2, 6.1]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.88, 15.8, 0.48), tMat); p.position.set(px, 8.0, 6.85); g.add(p); }
+        for (const px of [-2.2, 2.2]) { const pl = new THREE.Mesh(new THREE.BoxGeometry(1.24, 1.75, 0.88), tMat); pl.position.set(px, 0.9, 7.05); g.add(pl); }
+        const door = new THREE.Mesh(new THREE.BoxGeometry(2.8, 4.3, 0.42), wMat); door.position.set(0, 2.85, 6.82);
+        const archD = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 0.42, 16, 1, false, 0, Math.PI), wMat); archD.rotation.set(Math.PI / 2, 0, Math.PI / 2); archD.position.set(0, 4.7, 6.82);
+        const stemma = new THREE.Mesh(new THREE.BoxGeometry(1.25, 1.55, 0.35), tMat); stemma.position.set(0, 8.85, 6.95);
+        const winF = new THREE.Mesh(new THREE.BoxGeometry(2.4, 3.0, 0.45), tMat); winF.position.set(0, 12.1, 6.88);
+        const winG = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.2, 0.5), new THREE.MeshStandardMaterial({ color: '#1e2733', roughness: 0.25 })); winG.position.set(0, 12.1, 6.9);
+        const sw = new THREE.Mesh(new THREE.BoxGeometry(16.0, 0.26, 2.5), tMat); sw.position.set(0, 0.14, 8.05); sw.receiveShadow = true;
+        g.add(door, archD, stemma, winF, winG, sw);
+
+        for (let s = 0; s < 3; s++) { const st = new THREE.Mesh(new THREE.BoxGeometry(4.2 - s * 0.25, 0.2, 1.15 - s * 0.28), mMat); st.position.set(0, 0.3 + s * 0.19, 7.45 - s * 0.24); g.add(st); }
+        for (const px of [-2.55, 2.55]) {
+          const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.42, 0.65, 12), tMat); pot.position.set(px, 0.58, 7.95); g.add(pot);
+          for (let f = 0; f < 6; f++) { const fr = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.82, 5), lfMat); const a = (f / 6) * Math.PI * 2; fr.position.set(px + Math.cos(a) * 0.22, 1.12, 7.95 + Math.sin(a) * 0.22); fr.rotation.set(Math.sin(a) * 0.65, 0, -Math.cos(a) * 0.65); g.add(fr); }
+        }
+        const bPole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 2.4, 6), iMat); bPole.position.set(-5.2, 1.45, 8.85);
+        const bSign = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.52, 0.04), new THREE.MeshStandardMaterial({ map: makeStreetSignTex('busstop'), roughness: 0.45 })); bSign.position.set(-5.2, 2.45, 8.85);
+        g.add(bPole, bSign);
+
+        const tx = -5.8, tz = 2.6;
+        const tower = new THREE.Mesh(new THREE.BoxGeometry(4.0, 21.8, 4.0), bMat); tower.position.set(tx, 10.9, tz); tower.castShadow = true;
+        const tCap = new THREE.Mesh(new THREE.BoxGeometry(4.45, 0.58, 4.45), tMat); tCap.position.set(tx, 21.8, tz);
+        const clk = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 0.24, 18), new THREE.MeshStandardMaterial({ color: '#fafaf9', roughness: 0.35 })); clk.rotation.x = Math.PI / 2; clk.position.set(tx, 18.6, tz + 2.05);
+        const bTop = new THREE.Mesh(new THREE.ConeGeometry(1.75, 1.2, 4), iMat); bTop.rotation.y = Math.PI / 4; bTop.position.set(tx, 25.7, tz);
+        const bell = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.58, 0.85, 10), new THREE.MeshStandardMaterial({ color: '#785a3a', roughness: 0.4, metalness: 0.72 })); bell.position.set(tx, 23.8, tz);
+        g.add(tower, tCap, clk, bTop, bell);
+        for (const [cx, cz] of [[-1.1,-1.1],[1.1,-1.1],[-1.1,1.1],[1.1,1.1]]) { const pt = new THREE.Mesh(new THREE.BoxGeometry(0.14, 3.2, 0.14), iMat); pt.position.set(tx + cx, 23.6, tz + cz); g.add(pt); }
+        scene.add(g);
+        return;
+      }
+
       const sMat = new THREE.MeshStandardMaterial({ color: '#efe3cd', roughness: 0.74 });
       const tMat = new THREE.MeshStandardMaterial({ color: '#dccab0', roughness: 0.68 });
       const dMat = new THREE.MeshStandardMaterial({ color: '#3b281c', roughness: 0.78 });
@@ -585,12 +878,12 @@ export function buildStandaloneRiesiHtml(): string {
 
         const pg = osm.pgCenter, startY = terrain.getHeight(pg.x, pg.z);
         const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.35, 8500);
-        camera.position.set(pg.x - 58, startY + 48, pg.z + 78);
+        camera.position.set(pg.x - 16, startY + 24, pg.z + 44);
 
         const controls = new OrbitControls(camera, renderer.domElement);
         controls.enableDamping = true;
         controls.maxPolarAngle = Math.PI * 0.488;
-        controls.target.set(pg.x + 12, startY + 6, pg.z - 12);
+        controls.target.set(pg.x + 2, startY + 4, pg.z - 4);
         controls.update();
 
         const hemi = new THREE.HemisphereLight('#c4dff7', '#8a765e', 0.9); scene.add(hemi);
@@ -642,43 +935,73 @@ export function buildStandaloneRiesiHtml(): string {
           }
         }
 
-        // Plazas + 3D Roads (with fixed +Y normals & skirts) + Raised Curbs + Stone Staircases
+        // Plazas + Piazza Garibaldi Geometric Paving + 3D Cobble/Asphalt Roads + Raised Curbs
+        let piazzaAxisAngle = -0.34;
+        if (osm.pgPoly && osm.pgPoly.length >= 3) {
+          let bestL = 0;
+          for (let i = 0; i < osm.pgPoly.length; i++) {
+            const a = osm.pgPoly[i], b = osm.pgPoly[(i + 1) % osm.pgPoly.length], l = Math.hypot(b.x - a.x, b.z - a.z);
+            if (l > bestL) { bestL = l; piazzaAxisAngle = Math.atan2(b.x - a.x, b.z - a.z); }
+          }
+          if (Math.abs(Math.cos(piazzaAxisAngle)) < 0.35) piazzaAxisAngle += Math.PI * 0.5;
+          if (Math.cos(piazzaAxisAngle) < 0) piazzaAxisAngle += Math.PI;
+        }
+        const sinA = Math.sin(piazzaAxisAngle), cosA = Math.cos(piazzaAxisAngle);
+        const pLocal = (along, across) => ({ x: pg.x + along * sinA + across * cosA, z: pg.z + along * cosA - across * sinA });
+        const cmPose = computeChiesaMadrePose(osm, piazzaAxisAngle);
+
         const piazzaTex = makePavingTex('piazza'); piazzaTex.repeat.set(0.09, 0.09);
+        const pgGeoTex = makePiazzaGaribaldiTex();
         const basolatoTex = makePavingTex('basolato'); basolatoTex.repeat.set(0.18, 0.18);
+        const cobbleTex = makePavingTex('cobble'); cobbleTex.repeat.set(0.24, 0.24);
         const aspTex = makePavingTex('asphalt');
 
-        const piazzaGeos = [], parkGeos = [];
+        const pgGeoList = [], piazzaGeos = [], parkGeos = [], curbGeos = [];
         for (const pl of osm.plazas) {
           const sp = [];
           for (const p of pl.pts) if (!sp.length || Math.hypot(p.x - sp[sp.length - 1].x, -p.z - sp[sp.length - 1].y) > 0.3) sp.push(new THREE.Vector2(p.x, -p.z));
           if (sp.length < 3) continue;
           const g = new THREE.ShapeGeometry(new THREE.Shape(sp)); g.rotateX(-Math.PI / 2);
-          const pos = g.attributes.position, yo = pl.park ? 0.22 : 0.32;
-          for (let i = 0; i < pos.count; i++) pos.setY(i, terrain.getHeight(pos.getX(i), pos.getZ(i)) + yo);
+          const isGar = !pl.park && (/garibaldi/i.test(pl.name || '') || Math.hypot(pl.center.x - pg.x, pl.center.z - pg.z) < 40);
+          const pos = g.attributes.position, uv = g.attributes.uv, yo = pl.park ? 0.22 : isGar ? 0.36 : 0.32;
+          for (let i = 0; i < pos.count; i++) {
+            const wx = pos.getX(i), wz = pos.getZ(i);
+            pos.setY(i, terrain.getHeight(wx, wz) + yo);
+            if (isGar && uv) { const dx = wx - pg.x, dz = wz - pg.z; uv.setXY(i, (dx * cosA - dz * sinA) * 0.095, (dx * sinA + dz * cosA) * 0.095); }
+          }
           g.computeVertexNormals();
-          if (pl.park) parkGeos.push(g); else piazzaGeos.push(g);
+          if (pl.park) parkGeos.push(g); else if (isGar) pgGeoList.push(g); else piazzaGeos.push(g);
         }
-        const pgPlane = new THREE.PlaneGeometry(58, 44, 14, 14); pgPlane.rotateX(-Math.PI / 2);
-        const pgPos = pgPlane.attributes.position;
+        const pgIsland = new THREE.PlaneGeometry(24, 48, 10, 18); pgIsland.rotateX(-Math.PI / 2);
+        const pgPos = pgIsland.attributes.position, pgUv = pgIsland.attributes.uv;
         for (let i = 0; i < pgPos.count; i++) {
-          const wx = pgPos.getX(i) + pg.x, wz = pgPos.getZ(i) + pg.z;
-          pgPos.setXYZ(i, wx, terrain.getHeight(wx, wz) + 0.33, wz);
+          const lx = pgPos.getX(i), lz = pgPos.getZ(i), wx = pg.x + lz * sinA + lx * cosA, wz = pg.z + lz * cosA - lx * sinA;
+          pgPos.setXYZ(i, wx, terrain.getHeight(wx, wz) + 0.38, wz);
+          if (pgUv) pgUv.setXY(i, lx * 0.095, lz * 0.095);
         }
-        pgPlane.computeVertexNormals(); piazzaGeos.push(pgPlane);
+        pgIsland.computeVertexNormals(); pgGeoList.push(pgIsland);
+        for (const [a0, c0, a1, c1] of [[-24,-12,24,-12],[24,-12,24,12],[24,12,-24,12],[-24,12,-24,-12]]) {
+          const p0 = pLocal(a0, c0), p1 = pLocal(a1, c1), sl = Math.hypot(p1.x - p0.x, p1.z - p0.z);
+          const sg = new THREE.BoxGeometry(0.48, 0.16, sl + 0.48), mx = (p0.x + p1.x) * 0.5, mz = (p0.z + p1.z) * 0.5;
+          sg.rotateY(Math.atan2(p1.x - p0.x, p1.z - p0.z)); sg.translate(mx, terrain.getHeight(mx, mz) + 0.34, mz); curbGeos.push(sg);
+        }
+        const mPg = safeMerge(pgGeoList);
+        if (mPg) { const m = new THREE.Mesh(mPg, new THREE.MeshStandardMaterial({ map: pgGeoTex, color: '#f2efe9', roughness: 0.72, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })); m.receiveShadow = true; scene.add(m); }
         const mPiaz = safeMerge(piazzaGeos);
-        if (mPiaz) { const m = new THREE.Mesh(mPiaz, new THREE.MeshStandardMaterial({ map: piazzaTex, color: '#e0d6c4', roughness: 0.78, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })); m.receiveShadow = true; scene.add(m); }
+        if (mPiaz) { const m = new THREE.Mesh(mPiaz, new THREE.MeshStandardMaterial({ map: piazzaTex, color: '#d8d5cf', roughness: 0.78, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })); m.receiveShadow = true; scene.add(m); }
         const mPark = safeMerge(parkGeos);
         if (mPark) { const m = new THREE.Mesh(mPark, new THREE.MeshStandardMaterial({ color: '#637e49', roughness: 0.9, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 })); m.receiveShadow = true; scene.add(m); }
 
-        const roadBuckets = { corso: [], pedestrian: [], primary: [], secondary: [], tertiary: [], residential: [], service: [] };
-        const curbGeos = [], cwSpots = [], parkSpots = [], stairSteps = [];
+        const roadBuckets = { corso: [], cobble: [], pedestrian: [], primary: [], secondary: [], tertiary: [], residential: [], service: [] };
+        const cwSpots = [], parkSpots = [], stairSteps = [];
         for (const r of osm.roads) {
-          const yOff = r.cls === 'corso' ? 0.34 : r.cls === 'pedestrian' ? 0.31 : r.cls === 'primary' ? 0.30 : r.cls === 'secondary' ? 0.28 : r.cls === 'tertiary' ? 0.26 : r.cls === 'residential' ? 0.24 : 0.21;
+          const isCobble = r.isPiazzaPerimeter && !r.isMain && r.cls !== 'pedestrian' && r.cls !== 'service' && r.cls !== 'steps';
+          const yOff = r.cls === 'corso' ? 0.34 : r.cls === 'pedestrian' ? 0.31 : isCobble ? 0.31 : r.cls === 'primary' ? 0.30 : r.cls === 'secondary' ? 0.28 : r.cls === 'tertiary' ? 0.26 : r.cls === 'residential' ? 0.24 : 0.21;
           if (r.cls !== 'steps') {
             const g = buildRoadStrip(r.pts, r.width, terrain, yOff);
-            if (g) roadBuckets[r.cls].push(g);
+            if (g) roadBuckets[isCobble ? 'cobble' : r.cls].push(g);
           }
-          if (r.isMain || r.cls === 'secondary') {
+          if (r.isMain || r.cls === 'secondary' || r.isPiazzaPerimeter) {
             const cg = buildCurbStrip(r.pts, r.width, terrain);
             if (cg) curbGeos.push(cg);
           }
@@ -693,15 +1016,16 @@ export function buildStandaloneRiesiHtml(): string {
                 stairSteps.push({ x: sx, y: terrain.getHeight(sx, sz) + 0.28, z: sz, ang, w: Math.min(3.6, r.width) });
               }
             }
-            if ((r.isMain || r.cls === 'secondary') && len > 12 && i % 2 === 0 && cwSpots.length < 95) cwSpots.push({ x: a.x + dx * (4.5 / len), z: a.z + dz * (4.5 / len), ang, w: r.width * 0.78 });
-            if (len > 18 && r.cls !== 'service' && r.cls !== 'pedestrian' && r.cls !== 'steps' && parkSpots.length < 260) {
+            if ((r.isMain || r.cls === 'secondary' || r.isPiazzaPerimeter) && len > 10 && i % 2 === 0 && cwSpots.length < 105) cwSpots.push({ x: a.x + dx * (4.2 / len), z: a.z + dz * (4.2 / len), ang, w: r.width * 0.78 });
+            if (len > 18 && r.cls !== 'service' && r.cls !== 'pedestrian' && r.cls !== 'steps' && !r.isPiazzaPerimeter && parkSpots.length < 260) {
               const mx = (a.x + b.x) * 0.5 + (-dz / len) * (r.width * 0.36), mz = (a.z + b.z) * 0.5 + (dx / len) * (r.width * 0.36);
               parkSpots.push({ x: mx, z: mz, ang, blue: r.isMain || Math.hypot(mx, mz) < 280 });
             }
           }
         }
+        const swCw = pLocal(25, -13.5); cwSpots.push({ x: swCw.x, z: swCw.z, ang: piazzaAxisAngle + Math.PI * 0.5, w: 5.2 });
         const roadSpecs = [
-          ['corso', '#dfd5c3', basolatoTex, 0.76], ['pedestrian', '#d6ccb8', basolatoTex, 0.78],
+          ['corso', '#cfc8bc', basolatoTex, 0.76], ['cobble', '#8f949a', cobbleTex, 0.84], ['pedestrian', '#c8c2b7', basolatoTex, 0.78],
           ['primary', '#3b3f47', aspTex, 0.85], ['secondary', '#454952', aspTex, 0.87],
           ['tertiary', '#51555e', aspTex, 0.88], ['residential', '#5c6068', aspTex, 0.90], ['service', '#8a8274', basolatoTex, 0.92]
         ];
@@ -710,9 +1034,18 @@ export function buildStandaloneRiesiHtml(): string {
           if (m) { const mesh = new THREE.Mesh(m, new THREE.MeshStandardMaterial({ map: tex, color: col, roughness: ro, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })); mesh.receiveShadow = true; scene.add(mesh); }
         }
         const mCurb = safeMerge(curbGeos);
-        if (mCurb) { const m = new THREE.Mesh(mCurb, new THREE.MeshStandardMaterial({ color: '#d8cfbd', roughness: 0.82, side: THREE.DoubleSide })); m.receiveShadow = true; scene.add(m); }
+        if (mCurb) { const m = new THREE.Mesh(mCurb, new THREE.MeshStandardMaterial({ color: '#ded6c6', roughness: 0.8, side: THREE.DoubleSide })); m.receiveShadow = true; scene.add(m); }
 
         const dummy = new THREE.Object3D(), colTmp = new THREE.Color();
+        const busZig = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.18, 2.2).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.72, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -5 }), 8);
+        const cmNx = Math.sin(cmPose.rotY), cmNz = Math.cos(cmPose.rotY), cmTx = -cmNz, cmTz = cmNx;
+        for (let i = 0; i < 8; i++) {
+          const alongOff = -4.5 + i * 1.45;
+          const bp = osm.cmFootprint ? { x: cmPose.frontMid.x + cmNx * 3.8 + cmTx * alongOff, z: cmPose.frontMid.z + cmNz * 3.8 + cmTz * alongOff } : pLocal(2 + i * 1.45, -14.8);
+          dummy.position.set(bp.x, terrain.getHeight(bp.x, bp.z) + 0.34, bp.z); dummy.rotation.set(0, cmPose.rotY - Math.PI * 0.5 + (i % 2 === 0 ? 0.65 : -0.65), 0); dummy.scale.setScalar(1); dummy.updateMatrix();
+          busZig.setMatrixAt(i, dummy.matrix);
+        }
+        busZig.instanceMatrix.needsUpdate = true; scene.add(busZig);
         if (stairSteps.length) {
           const sg = new THREE.BoxGeometry(1, 0.28, 0.65);
           const inst = new THREE.InstancedMesh(sg, new THREE.MeshStandardMaterial({ color: '#cfc5b2', roughness: 0.84 }), stairSteps.length);
@@ -743,10 +1076,11 @@ export function buildStandaloneRiesiHtml(): string {
           inst.instanceMatrix.needsUpdate = true; if (inst.instanceColor) inst.instanceColor.needsUpdate = true; inst.computeBoundingSphere(); scene.add(inst);
         }
 
-        // Buildings + Pitched Terracotta Roofs + 3D Balconies + Shopfronts + Local Shop Signs
-        const texCream = makeFacadeTex('cream'), texOchre = makeFacadeTex('ochre'), texSand = makeFacadeTex('sand'), texTufo = makeFacadeTex('tufo');
-        const buckets = { cream: [], ochre: [], sand: [], tufo: [], church: [], 'chiesa-madre': [], municipio: [] }, roofs = [], balSpots = [], shopSpots = [];
+        // Buildings + Pitched Terracotta Roofs + 3D Balconies w/ Scroll Corbels + Zero-Invented-Shops Ground Floors
+        const texCream = makeFacadeTex('cream'), texOchre = makeFacadeTex('ochre'), texSand = makeFacadeTex('sand'), texTerra = makeFacadeTex('terracotta'), texTufo = makeFacadeTex('tufo');
+        const buckets = { cream: [], ochre: [], sand: [], terracotta: [], tufo: [], church: [], 'chiesa-madre': [], municipio: [] }, roofs = [], balSpots = [], buildingMeshes = [];
         for (const b of osm.buildings) {
+          if (b.style === 'chiesa-madre') continue;
           const sp = [];
           for (const p of b.pts) if (!sp.length || Math.hypot(p.x - sp[sp.length - 1].x, -p.z - sp[sp.length - 1].y) > 0.25) sp.push(new THREE.Vector2(p.x, -p.z));
           if (sp.length < 3 || Math.abs(THREE.ShapeUtils.area(sp)) < 2) continue;
@@ -756,11 +1090,11 @@ export function buildStandaloneRiesiHtml(): string {
           const wg = new THREE.ExtrudeGeometry(shape, { depth: Math.max(2.6, topY - baseY), bevelEnabled: false, curveSegments: 1 });
           wg.rotateX(-Math.PI / 2); wg.translate(0, baseY, 0);
           buckets[b.style].push(wg);
-          const rg = new THREE.ExtrudeGeometry(shape, { depth: 0.25, bevelEnabled: true, bevelThickness: (b.style === 'church' || b.style === 'chiesa-madre') ? 1.8 : 1.15, bevelSize: -0.65, bevelSegments: 2, curveSegments: 1 });
+          const rg = new THREE.ExtrudeGeometry(shape, { depth: 0.25, bevelEnabled: true, bevelThickness: b.style === 'church' ? 1.8 : 1.15, bevelSize: -0.65, bevelSegments: 2, curveSegments: 1 });
           rg.rotateX(-Math.PI / 2); rg.translate(0, topY + 0.04, 0);
           roofs.push(rg);
 
-          if ((b.balconies || b.shop) && b.pts.length >= 3) {
+          if (b.balconies && b.pts.length >= 3) {
             let bestI = 0, bestL = 0;
             for (let i = 0; i < b.pts.length; i++) {
               const p0 = b.pts[i], p1 = b.pts[(i + 1) % b.pts.length], l = Math.hypot(p1.x - p0.x, p1.z - p0.z);
@@ -772,68 +1106,178 @@ export function buildStandaloneRiesiHtml(): string {
               let nx = -ez / bestL, nz = ex / bestL;
               if (nx * (mx - b.center.x) + nz * (mz - b.center.z) < 0) { nx = -nx; nz = -nz; }
               const ang = Math.atan2(nx, nz);
-              if (b.balconies && balSpots.length < 1800) {
+              if (balSpots.length < 1800) {
                 for (let fl = 1; fl <= Math.min(3, b.lv - 1); fl++) {
                   const fy = maxY + fl * 3.15 + 0.15;
                   if (fy < topY - 1) balSpots.push({ x: mx + nx * 0.42, y: fy, z: mz + nz * 0.42, ang });
                 }
               }
-              if (b.shop && shopSpots.length < 220) {
-                const sx = mx + nx * 0.45, sz = mz + nz * 0.45;
-                shopSpots.push({ x: sx, y: terrain.getHeight(sx, sz), z: sz, ang, col: ['#993d2b','#2f4f4f','#b45309','#3f6212','#1e3a5f'][b.id % 5], kindIdx: b.id % 4 });
-              }
             }
           }
         }
         const bMats = [];
-        for (const [st, tex] of [['cream',texCream],['ochre',texOchre],['sand',texSand],['tufo',texTufo],['church',texCream],['chiesa-madre',texCream],['municipio',texCream]]) {
+        for (const [st, tex] of [['cream',texCream],['ochre',texOchre],['sand',texSand],['terracotta',texTerra],['tufo',texTufo],['church',texCream],['municipio',texCream]]) {
           const m = safeMerge(buckets[st]);
           if (m) {
             const mat = new THREE.MeshStandardMaterial({ map: tex.map, emissiveMap: tex.em, emissive: '#ffbe66', emissiveIntensity: 0, roughness: st === 'tufo' ? 0.94 : 0.84 });
             bMats.push(mat); const mesh = new THREE.Mesh(m, mat); mesh.castShadow = mesh.receiveShadow = true; scene.add(mesh);
+            if (st !== 'church' && st !== 'municipio') buildingMeshes.push(mesh);
           }
         }
         const mRoofs = safeMerge(roofs);
         if (mRoofs) { const m = new THREE.Mesh(mRoofs, new THREE.MeshStandardMaterial({ color: '#c76944', roughness: 0.72 })); m.castShadow = m.receiveShadow = true; scene.add(m); }
 
         if (balSpots.length) {
-          const slabG = new THREE.BoxGeometry(2.3, 0.16, 0.9);
-          const rf = new THREE.BoxGeometry(2.3, 0.07, 0.07); rf.translate(0, 0.92, 0.42);
-          const rl = new THREE.BoxGeometry(0.06, 0.07, 0.88); rl.translate(-1.12, 0.92, 0);
-          const rr = new THREE.BoxGeometry(0.06, 0.07, 0.88); rr.translate(1.12, 0.92, 0);
+          const slabG = new THREE.BoxGeometry(2.35, 0.16, 0.92);
+          const rf = new THREE.BoxGeometry(2.35, 0.07, 0.07); rf.translate(0, 0.92, 0.43);
+          const rl = new THREE.BoxGeometry(0.06, 0.07, 0.88); rl.translate(-1.14, 0.92, 0);
+          const rr = new THREE.BoxGeometry(0.06, 0.07, 0.88); rr.translate(1.14, 0.92, 0);
           const bars = [rf, rl, rr];
-          for (let bx = -1; bx <= 1.01; bx += 0.34) { const bar = new THREE.BoxGeometry(0.04, 0.86, 0.04); bar.translate(bx, 0.48, 0.42); bars.push(bar); }
+          for (let bx = -1; bx <= 1.01; bx += 0.34) { const bar = new THREE.BoxGeometry(0.04, 0.86, 0.04); bar.translate(bx, 0.48, 0.43); bars.push(bar); }
+          for (const cx of [-0.82, 0.82]) {
+            const tb = new THREE.BoxGeometry(0.11, 0.08, 0.82); tb.translate(cx, -0.11, 0.01);
+            const ds = new THREE.BoxGeometry(0.09, 0.54, 0.12); ds.rotateX(0.68); ds.translate(cx, -0.32, -0.08);
+            const sv = new THREE.CylinderGeometry(0.13, 0.13, 0.1, 8); sv.rotateZ(Math.PI / 2); sv.translate(cx, -0.26, 0.22);
+            bars.push(tb, ds, sv);
+          }
           const railG = safeMerge(bars);
           const slabs = new THREE.InstancedMesh(slabG, new THREE.MeshStandardMaterial({ color: '#ddd3c2', roughness: 0.82 }), balSpots.length);
-          const rails = new THREE.InstancedMesh(railG, new THREE.MeshStandardMaterial({ color: '#202225', roughness: 0.45, metalness: 0.78 }), balSpots.length);
+          const rails = new THREE.InstancedMesh(railG, new THREE.MeshStandardMaterial({ color: '#202225', roughness: 0.44, metalness: 0.78 }), balSpots.length);
           balSpots.forEach((bs, i) => { dummy.position.set(bs.x, bs.y, bs.z); dummy.rotation.set(0, bs.ang, 0); dummy.scale.setScalar(1); dummy.updateMatrix(); slabs.setMatrixAt(i, dummy.matrix); rails.setMatrixAt(i, dummy.matrix); });
           slabs.instanceMatrix.needsUpdate = rails.instanceMatrix.needsUpdate = true; slabs.computeBoundingSphere(); rails.computeBoundingSphere(); scene.add(slabs, rails);
         }
-        if (shopSpots.length) {
-          const vg = new THREE.BoxGeometry(3.4, 2.5, 0.25); vg.translate(0, 1.35, -0.2);
-          const ag = new THREE.BoxGeometry(3.6, 0.18, 1.35); ag.rotateX(0.28); ag.translate(0, 2.75, 0.45);
-          const vi = new THREE.InstancedMesh(vg, new THREE.MeshStandardMaterial({ color: '#1b232b', emissive: '#ffb85c', emissiveIntensity: 0.25, roughness: 0.25 }), shopSpots.length);
-          const ai = new THREE.InstancedMesh(ag, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78 }), shopSpots.length);
-          const signLabels = ['BAR', 'TABACCHI', 'PANIFICIO', 'FARMACIA'], signGroups = [[], [], [], []];
-          shopSpots.forEach((ss, i) => {
-            dummy.position.set(ss.x, ss.y + 0.2, ss.z); dummy.rotation.set(0, ss.ang, 0); dummy.scale.setScalar(1); dummy.updateMatrix();
-            vi.setMatrixAt(i, dummy.matrix); ai.setMatrixAt(i, dummy.matrix); ai.setColorAt(i, colTmp.set(ss.col));
-            signGroups[ss.kindIdx].push(ss);
-          });
-          vi.instanceMatrix.needsUpdate = ai.instanceMatrix.needsUpdate = true; if (ai.instanceColor) ai.instanceColor.needsUpdate = true; vi.computeBoundingSphere(); ai.computeBoundingSphere(); scene.add(vi, ai);
-          const signGeo = new THREE.BoxGeometry(2.6, 0.65, 0.12); signGeo.translate(0, 3.35, 0.12);
-          for (let k = 0; k < 4; k++) {
-            const list = signGroups[k]; if (!list.length) continue;
-            const sm = new THREE.InstancedMesh(signGeo, new THREE.MeshStandardMaterial({ map: makeShopSignTex(signLabels[k]), roughness: 0.45 }), list.length);
-            list.forEach((ss, i) => { dummy.position.set(ss.x, ss.y + 0.2, ss.z); dummy.rotation.set(0, ss.ang, 0); dummy.scale.setScalar(1); dummy.updateMatrix(); sm.setMatrixAt(i, dummy.matrix); });
-            sm.instanceMatrix.needsUpdate = true; sm.computeBoundingSphere(); scene.add(sm);
-          }
-        }
 
-        // Historic Churches (Chiesa Madre, SS. Crocifisso, S. Giovanni Bosco)
-        addChurchMonument(scene, terrain, osm.cmCenter, pg, 1.0, 1, false);
-        addChurchMonument(scene, terrain, osm.crocCenter, pg, 0.85, -1, true);
-        addChurchMonument(scene, terrain, osm.sgbCenter, pg, 0.9, 1, false);
+        const groundFloorGroup = new THREE.Group(), editHighlightGroup = new THREE.Group();
+        scene.add(groundFloorGroup, editHighlightGroup);
+
+        const buildingEdits = new Map();
+        try {
+          const rawEdits = localStorage.getItem(SHOP_STORAGE_KEY);
+          if (rawEdits) {
+            const parsed = JSON.parse(rawEdits);
+            for (const [k, v] of Object.entries(parsed)) {
+              const id = Number(k);
+              if (Number.isFinite(id) && v && (v.action === 'residential' || v.action === 'shop')) buildingEdits.set(id, v);
+            }
+          }
+        } catch {}
+        const saveBuildingEdits = () => {
+          try {
+            const obj = {};
+            buildingEdits.forEach((v, k) => { obj[String(k)] = v; });
+            localStorage.setItem(SHOP_STORAGE_KEY, JSON.stringify(obj));
+          } catch {}
+        };
+        const getActiveShop = b => {
+          const ed = buildingEdits.get(b.id);
+          if (ed) return ed.action === 'residential' ? null : { name: ed.name, kind: ed.tipo, source: 'custom', edgeIdx: ed.edgeIdx ?? b.defaultShop?.edgeIdx };
+          return b.defaultShop;
+        };
+        const getEdgePose = (b, prefIdx) => {
+          if (b.pts.length < 3) return null;
+          let idx = -1;
+          if (typeof prefIdx === 'number' && prefIdx >= 0 && prefIdx < b.pts.length) {
+            const a = b.pts[prefIdx], c = b.pts[(prefIdx + 1) % b.pts.length];
+            if (Math.hypot(c.x - a.x, c.z - a.z) > 2.8) idx = prefIdx;
+          }
+          if (idx === -1) {
+            let bestL = 0;
+            for (let i = 0; i < b.pts.length; i++) {
+              const a = b.pts[i], c = b.pts[(i + 1) % b.pts.length], l = Math.hypot(c.x - a.x, c.z - a.z);
+              if (l > bestL && l > 3.6) { bestL = l; idx = i; }
+            }
+          }
+          if (idx === -1) return null;
+          const p0 = b.pts[idx], p1 = b.pts[(idx + 1) % b.pts.length], ex = p1.x - p0.x, ez = p1.z - p0.z, len = Math.hypot(ex, ez) || 1;
+          const mx = (p0.x + p1.x) * 0.5, mz = (p0.z + p1.z) * 0.5;
+          let nx = -ez / len, nz = ex / len;
+          if (nx * (mx - b.center.x) + nz * (mz - b.center.z) < 0) { nx = -nx; nz = -nz; }
+          return { x: mx + nx * 0.28, y: terrain.getHeight(mx, mz), z: mz + nz * 0.28, ang: Math.atan2(nx, nz), nx, nz, len };
+        };
+        const clearGroup = grp => {
+          while (grp.children.length) {
+            const ch = grp.children[0]; grp.remove(ch);
+            ch.traverse(o => { if (o.isMesh) { o.geometry.dispose(); if (Array.isArray(o.material)) o.material.forEach(m => m.dispose()); else o.material.dispose(); } });
+          }
+        };
+        const buildBarNaifPergola = () => {
+          const naifP = pLocal(-12, 10.6), naifG = new THREE.Group();
+          naifG.position.set(naifP.x, terrain.getHeight(naifP.x, naifP.z) + 0.36, naifP.z); naifG.rotation.y = piazzaAxisAngle;
+          const wStMat = new THREE.MeshStandardMaterial({ color: '#f4f4f5', roughness: 0.45 }), canMat = new THREE.MeshStandardMaterial({ color: '#f9f8f4', roughness: 0.72 }), dFurn = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.55 });
+          const pRoof = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.18, 11.4), canMat); pRoof.position.set(0, 3.05, 0); pRoof.rotation.z = 0.05; naifG.add(pRoof);
+          for (const px of [-2.35, 2.35]) for (const pz of [-5.2, 0, 5.2]) { const po = new THREE.Mesh(new THREE.BoxGeometry(0.12, 3.05, 0.12), wStMat); po.position.set(px, 1.52, pz); naifG.add(po); }
+          for (const tz of [-3.6, -1.2, 1.2, 3.6]) for (const tx of [-1.0, 0.9]) { const tb = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.05, 8), dFurn); tb.position.set(tx, 0.78, tz); naifG.add(tb); }
+          const nCorn = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.3, 6.2), new THREE.MeshStandardMaterial({ color: '#a54a36', roughness: 0.8 })); nCorn.position.set(3.2, 1.65, -2.6);
+          const nSign = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.65, 2.8), new THREE.MeshStandardMaterial({ map: makeRealShopSignTex('Bar Naif', 'bar'), roughness: 0.4 })); nSign.position.set(2.9, 3.25, -1.8);
+          naifG.add(nCorn, nSign); groundFloorGroup.add(naifG);
+        };
+        const rebuildGroundFloors = () => {
+          clearGroup(groundFloorGroup);
+          const resDoors = [], resShutters = [], realShops = [];
+          for (const b of osm.buildings) {
+            if (b.style === 'chiesa-madre' || b.style === 'church' || b.style === 'municipio') continue;
+            const sh = getActiveShop(b), pose = getEdgePose(b, sh?.edgeIdx);
+            if (!pose) continue;
+            if (sh) realShops.push({ ...pose, shop: sh });
+            else if (resDoors.length + resShutters.length < 1800) {
+              if (b.id % 3 === 0) resShutters.push(pose); else resDoors.push(pose);
+            }
+          }
+          const stTrim = new THREE.MeshStandardMaterial({ color: '#d9ceb8', roughness: 0.78 });
+          if (resDoors.length) {
+            const fg = new THREE.BoxGeometry(1.52, 2.55, 0.24); fg.translate(0, 1.32, -0.05);
+            const dg = new THREE.BoxGeometry(1.16, 2.28, 0.28); dg.translate(0, 1.2, -0.03);
+            const fi = new THREE.InstancedMesh(fg, stTrim, resDoors.length);
+            const di = new THREE.InstancedMesh(dg, new THREE.MeshStandardMaterial({ color: '#4c3222', roughness: 0.76 }), resDoors.length);
+            resDoors.forEach((d, i) => { dummy.position.set(d.x, d.y + 0.15, d.z); dummy.rotation.set(0, d.ang, 0); dummy.scale.setScalar(1); dummy.updateMatrix(); fi.setMatrixAt(i, dummy.matrix); di.setMatrixAt(i, dummy.matrix); });
+            fi.instanceMatrix.needsUpdate = di.instanceMatrix.needsUpdate = true; groundFloorGroup.add(fi, di);
+          }
+          if (resShutters.length) {
+            const fg = new THREE.BoxGeometry(2.55, 2.45, 0.24); fg.translate(0, 1.26, -0.05);
+            const sg = new THREE.BoxGeometry(2.2, 2.22, 0.28); sg.translate(0, 1.15, -0.03);
+            const fi = new THREE.InstancedMesh(fg, stTrim, resShutters.length);
+            const si = new THREE.InstancedMesh(sg, new THREE.MeshStandardMaterial({ color: '#5a605d', roughness: 0.62, metalness: 0.35 }), resShutters.length);
+            resShutters.forEach((s, i) => { dummy.position.set(s.x, s.y + 0.15, s.z); dummy.rotation.set(0, s.ang, 0); dummy.scale.setScalar(1); dummy.updateMatrix(); fi.setMatrixAt(i, dummy.matrix); si.setMatrixAt(i, dummy.matrix); });
+            fi.instanceMatrix.needsUpdate = si.instanceMatrix.needsUpdate = true; groundFloorGroup.add(fi, si);
+          }
+          if (realShops.length) {
+            const vg = new THREE.BoxGeometry(3.4, 2.5, 0.25); vg.translate(0, 1.35, -0.08);
+            const ag = new THREE.BoxGeometry(3.6, 0.18, 1.35); ag.rotateX(0.28); ag.translate(0, 2.75, 0.56);
+            const sg = new THREE.BoxGeometry(2.85, 0.68, 0.12); sg.translate(0, 3.38, 0.22);
+            const vi = new THREE.InstancedMesh(vg, new THREE.MeshStandardMaterial({ color: '#1b232b', emissive: '#ffb85c', emissiveIntensity: 0.24, roughness: 0.25 }), realShops.length);
+            const ai = new THREE.InstancedMesh(ag, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78 }), realShops.length);
+            const awnPal = { bar: '#993d2b', negozio: '#1e3a5f', panificio: '#b45309', farmacia: '#15803d', banca: '#334155' };
+            const tblSpots = [];
+            realShops.forEach((rs, i) => {
+              dummy.position.set(rs.x, rs.y + 0.2, rs.z); dummy.rotation.set(0, rs.ang, 0); dummy.scale.setScalar(1); dummy.updateMatrix();
+              vi.setMatrixAt(i, dummy.matrix); ai.setMatrixAt(i, dummy.matrix); ai.setColorAt(i, colTmp.set(awnPal[rs.shop.kind] || '#1e3a5f'));
+              const sm = new THREE.Mesh(sg, new THREE.MeshStandardMaterial({ map: makeRealShopSignTex(rs.shop.name, rs.shop.kind), roughness: 0.42 }));
+              sm.position.set(rs.x, rs.y + 0.2, rs.z); sm.rotation.y = rs.ang; groundFloorGroup.add(sm);
+              if (rs.shop.kind === 'bar') {
+                if (/naif/i.test(rs.shop.name) && Math.hypot(rs.x - pg.x, rs.z - pg.z) < 42) buildBarNaifPergola();
+                else for (const off of [-0.95, 0.95]) {
+                  const dx = rs.x + rs.nx * 1.45 - rs.nz * off, dz = rs.z + rs.nz * 1.45 + rs.nx * off;
+                  tblSpots.push({ x: dx, y: terrain.getHeight(dx, dz) + 0.24, z: dz });
+                }
+              }
+            });
+            vi.instanceMatrix.needsUpdate = ai.instanceMatrix.needsUpdate = true; if (ai.instanceColor) ai.instanceColor.needsUpdate = true;
+            groundFloorGroup.add(vi, ai);
+            if (tblSpots.length) {
+              const tTop = new THREE.CylinderGeometry(0.42, 0.42, 0.05, 8); tTop.translate(0, 0.76, 0);
+              const tLeg = new THREE.CylinderGeometry(0.05, 0.16, 0.76, 6); tLeg.translate(0, 0.38, 0);
+              const ti = new THREE.InstancedMesh(safeMerge([tTop, tLeg]), new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.55 }), tblSpots.length);
+              tblSpots.forEach((tp, i) => { dummy.position.set(tp.x, tp.y, tp.z); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(1); dummy.updateMatrix(); ti.setMatrixAt(i, dummy.matrix); });
+              ti.instanceMatrix.needsUpdate = true; groundFloorGroup.add(ti);
+            }
+          }
+        };
+        rebuildGroundFloors();
+
+        // Historic Churches (Chiesa Madre authentic ashlar monument, SS. Crocifisso, S. Giovanni Bosco)
+        addChurchMonument(scene, terrain, osm.cmCenter, pg, 1.0, -1, false, true, cmPose);
+        addChurchMonument(scene, terrain, osm.crocCenter, pg, 0.85, -1, true, false, null);
+        addChurchMonument(scene, terrain, osm.sgbCenter, pg, 0.9, 1, false, false, null);
 
         // Palazzo di Città (Municipio) on Piazza Garibaldi with arches, honor balcony & 3 flags
         const mu = osm.munCenter, munG = new THREE.Group();
@@ -913,42 +1357,66 @@ export function buildStandaloneRiesiHtml(): string {
         }
         wallInst.instanceMatrix.needsUpdate = true; wallInst.computeBoundingSphere(); scene.add(wallInst);
 
-        // Monumento ai Caduti + Palms + Benches + Dehors + Streetlamps in Piazza Garibaldi
-        const monG = new THREE.Group(); monG.position.set(pg.x - 10, terrain.getHeight(pg.x - 10, pg.z + 6) + 0.32, pg.z + 6);
-        const mbMat = new THREE.MeshStandardMaterial({ color: '#e8dfd1', roughness: 0.58 }), brMat = new THREE.MeshStandardMaterial({ color: '#5c4938', roughness: 0.38, metalness: 0.72 });
-        const mb1 = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.45, 6.2), mbMat); mb1.position.y = 0.22;
-        const mb2 = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.65, 4.2), mbMat); mb2.position.y = 0.75;
-        const mped = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.2, 2.2), mbMat); mped.position.y = 2.15;
-        const mob = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.92, 4.4, 4), mbMat); mob.rotation.y = Math.PI / 4; mob.position.y = 5.4;
-        const mtop = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 8), brMat); mtop.position.y = 7.85;
-        monG.add(mb1, mb2, mped, mob, mtop); scene.add(monG);
-
-        const pTrunk = new THREE.CylinderGeometry(0.22, 0.36, 7.2, 7); pTrunk.translate(0, 3.6, 0);
-        const frs = []; for (let f = 0; f < 7; f++) { const fr = new THREE.BoxGeometry(0.55, 0.08, 3.2); fr.translate(0, 0, 1.5); fr.rotateX(0.32); fr.rotateY((f / 7) * Math.PI * 2); fr.translate(0, 7.2, 0); frs.push(fr); }
-        const palmPos = [[pg.x-16,pg.z-10],[pg.x+15,pg.z+10],[pg.x-15,pg.z+14],[pg.x+17,pg.z-12]];
-        const pTr = new THREE.InstancedMesh(pTrunk, new THREE.MeshStandardMaterial({ color: '#7a634b', roughness: 0.9 }), palmPos.length);
-        const pCr = new THREE.InstancedMesh(safeMerge(frs), new THREE.MeshStandardMaterial({ color: '#4d7c3f', roughness: 0.78 }), palmPos.length);
-        palmPos.forEach(([px, pz], i) => { dummy.position.set(px, terrain.getHeight(px, pz) + 0.34, pz); dummy.rotation.set(0, i * 0.9, 0); dummy.scale.setScalar(1); dummy.updateMatrix(); pTr.setMatrixAt(i, dummy.matrix); pCr.setMatrixAt(i, dummy.matrix); });
-        pTr.instanceMatrix.needsUpdate = pCr.instanceMatrix.needsUpdate = true; scene.add(pTr, pCr);
-
-        const benchPos = [[pg.x-19,pg.z-4,Math.PI/2],[pg.x-19,pg.z+4,Math.PI/2],[pg.x-5,pg.z-15,0],[pg.x+5,pg.z-15,0],[pg.x+18,pg.z+2,-Math.PI/2],[pg.x+6,pg.z+15,Math.PI]];
-        const bInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1.9, 0.5, 0.55), new THREE.MeshStandardMaterial({ color: '#784b2a', roughness: 0.78 }), benchPos.length);
-        benchPos.forEach(([bx, bz, rot], i) => { dummy.position.set(bx, terrain.getHeight(bx, bz) + 0.6, bz); dummy.rotation.set(0, rot, 0); dummy.scale.setScalar(1); dummy.updateMatrix(); bInst.setMatrixAt(i, dummy.matrix); });
+        // Piazza Garibaldi Authentic Furniture: Travertine Benches, Citrus Planters, Limestone Totem, Bollards, Naif Pergola, 4-Lantern Lamps
+        const tMatP = new THREE.MeshStandardMaterial({ color: '#dfd6c5', roughness: 0.7 });
+        const bSlab = new THREE.BoxGeometry(2.15, 0.16, 0.62); bSlab.translate(0, 0.46, 0);
+        const bFL = new THREE.BoxGeometry(0.28, 0.38, 0.56); bFL.translate(-0.72, 0.19, 0);
+        const bFR = new THREE.BoxGeometry(0.28, 0.38, 0.56); bFR.translate(0.72, 0.19, 0);
+        const benchG = safeMerge([bSlab, bFL, bFR]);
+        const bLocal = [[-17,-7.8,1.57],[-11,-7.8,1.57],[-5,-7.8,1.57],[1,-7.8,1.57],[7,-7.8,1.57],[13,-7.8,1.57],[-17,7.6,-1.57],[-7,7.6,-1.57],[3,7.6,-1.57],[12,7.6,-1.57],[18,7.6,-1.57],[20,0,0]];
+        const bInst = new THREE.InstancedMesh(benchG, tMatP, bLocal.length);
+        bLocal.forEach(([al, ac, rot], i) => { const p = pLocal(al, ac); dummy.position.set(p.x, terrain.getHeight(p.x, p.z) + 0.36, p.z); dummy.rotation.set(0, piazzaAxisAngle + rot, 0); dummy.scale.setScalar(1); dummy.updateMatrix(); bInst.setMatrixAt(i, dummy.matrix); });
         bInst.instanceMatrix.needsUpdate = true; scene.add(bInst);
 
-        const dehorsPos = [[pg.x-19,pg.z-16],[pg.x-15,pg.z-16],[pg.x+12,pg.z+18],[pg.x+16,pg.z+18],[pg.x+25,pg.z-55]];
-        const dCan = new THREE.InstancedMesh(new THREE.ConeGeometry(1.45, 0.55, 8), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.75 }), dehorsPos.length);
-        dehorsPos.forEach(([dx, dz], i) => { dummy.position.set(dx, terrain.getHeight(dx, dz) + 2.75, dz); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(1); dummy.updateMatrix(); dCan.setMatrixAt(i, dummy.matrix); dCan.setColorAt(i, colTmp.set(i % 2 === 0 ? '#f5efe2' : '#b45309')); });
-        dCan.instanceMatrix.needsUpdate = true; if (dCan.instanceColor) dCan.instanceColor.needsUpdate = true; scene.add(dCan);
+        const plCoords = [[-14,-8.2],[-2,-8.2],[10,-8.2],[18,-8.2],[-14,8],[ -1,8],[9,8],[17,8]];
+        const plBox = new THREE.BoxGeometry(1.18, 0.85, 1.18); plBox.translate(0, 0.425, 0);
+        const plTr = new THREE.CylinderGeometry(0.06, 0.08, 1.45, 6); plTr.translate(0, 1.45, 0);
+        const plCr = new THREE.DodecahedronGeometry(0.88, 0); plCr.translate(0, 2.35, 0);
+        const plBInst = new THREE.InstancedMesh(plBox, new THREE.MeshStandardMaterial({ color: '#9ca0a4', roughness: 0.82 }), plCoords.length);
+        const plTInst = new THREE.InstancedMesh(plTr, new THREE.MeshStandardMaterial({ color: '#5c4331', roughness: 0.9 }), plCoords.length);
+        const plCInst = new THREE.InstancedMesh(plCr, new THREE.MeshStandardMaterial({ color: '#5b8a36', roughness: 0.78 }), plCoords.length);
+        plCoords.forEach(([al, ac], i) => { const p = pLocal(al, ac); dummy.position.set(p.x, terrain.getHeight(p.x, p.z) + 0.36, p.z); dummy.rotation.set(0, piazzaAxisAngle + i * 0.7, 0); dummy.scale.setScalar(1); dummy.updateMatrix(); plBInst.setMatrixAt(i, dummy.matrix); plTInst.setMatrixAt(i, dummy.matrix); plCInst.setMatrixAt(i, dummy.matrix); });
+        plBInst.instanceMatrix.needsUpdate = plTInst.instanceMatrix.needsUpdate = plCInst.instanceMatrix.needsUpdate = true;
+        scene.add(plBInst, plTInst, plCInst);
 
-        const lampSpots = [[pg.x-21,pg.z-13],[pg.x+21,pg.z-13],[pg.x-21,pg.z+13],[pg.x+21,pg.z+13]];
-        for (const r of osm.roads) if (r.isMain || r.cls === 'pedestrian') for (let i = 0; i < r.pts.length; i += 2) if (lampSpots.length < 160) lampSpots.push([r.pts[i].x + r.width * 0.56, r.pts[i].z + 0.8]);
-        const lpPole = new THREE.CylinderGeometry(0.06, 0.14, 5.1, 6); lpPole.translate(0, 2.55, 0);
-        const lpBulb = new THREE.CylinderGeometry(0.18, 0.12, 0.36, 6); lpBulb.translate(0, 5.2, 0);
+        const totPos = pLocal(4, -7.2), totG = new THREE.Group();
+        totG.position.set(totPos.x, terrain.getHeight(totPos.x, totPos.z) + 0.36, totPos.z); totG.rotation.y = piazzaAxisAngle + Math.PI * 0.5;
+        const totB = new THREE.Mesh(new THREE.BoxGeometry(0.58, 2.25, 0.56), new THREE.MeshStandardMaterial({ color: '#ddd2bf', roughness: 0.74 })); totB.position.y = 1.125; totG.add(totB);
+        for (const ny of [0.75, 1.32, 1.85]) { const ni = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.14), new THREE.MeshStandardMaterial({ color: '#443d35', roughness: 0.85 })); ni.position.set(0, ny, 0.24); totG.add(ni); }
+        scene.add(totG);
+
+        const bolCoords = []; for (let al = -22; al <= 22; al += 4.4) { bolCoords.push([al, -11.4], [al, 11.4]); }
+        const bolG = new THREE.CylinderGeometry(0.14, 0.15, 0.82, 10); bolG.translate(0, 0.41, 0);
+        const bolInst = new THREE.InstancedMesh(bolG, new THREE.MeshStandardMaterial({ color: '#26292d', roughness: 0.42, metalness: 0.75 }), bolCoords.length);
+        bolCoords.forEach(([al, ac], i) => { const p = pLocal(al, ac); dummy.position.set(p.x, terrain.getHeight(p.x, p.z) + 0.36, p.z); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(1); dummy.updateMatrix(); bolInst.setMatrixAt(i, dummy.matrix); });
+        bolInst.instanceMatrix.needsUpdate = true; scene.add(bolInst);
+
+        const vrSp = pLocal(25.5, -14.8), vrPl = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.45, 0.08), new THREE.MeshStandardMaterial({ map: makePlaqueTex('VIA ROMA'), roughness: 0.5 }));
+        vrPl.position.set(vrSp.x, terrain.getHeight(vrSp.x, vrSp.z) + 3.2, vrSp.z); vrPl.rotation.y = piazzaAxisAngle + Math.PI * 0.5; scene.add(vrPl);
+
+        // 4-lantern Piazza Garibaldi lamps + Corso single lamps
         const lampMat = new THREE.MeshStandardMaterial({ color: '#fff4d4', emissive: '#ffaa38', emissiveIntensity: 0.15, roughness: 0.25 });
-        const lpPoles = new THREE.InstancedMesh(lpPole, mIron, lampSpots.length), lpBulbs = new THREE.InstancedMesh(lpBulb, lampMat, lampSpots.length);
-        lampSpots.forEach(([lx, lz], i) => { dummy.position.set(lx, terrain.getHeight(lx, lz) + 0.32, lz); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(1); dummy.updateMatrix(); lpPoles.setMatrixAt(i, dummy.matrix); lpBulbs.setMatrixAt(i, dummy.matrix); });
-        lpPoles.instanceMatrix.needsUpdate = lpBulbs.instanceMatrix.needsUpdate = true; scene.add(lpPoles, lpBulbs);
+        const fourParts = [new THREE.CylinderGeometry(0.18, 0.28, 1.0, 8).translate(0, 0.5, 0), new THREE.CylinderGeometry(0.07, 0.12, 4.1, 8).translate(0, 3.05, 0), new THREE.ConeGeometry(0.12, 0.55, 6).translate(0, 5.4, 0)];
+        const fourBulbsG = [];
+        for (let a = 0; a < 4; a++) {
+          const ang = (a / 4) * Math.PI * 2 + Math.PI * 0.25;
+          fourParts.push(new THREE.BoxGeometry(0.75, 0.07, 0.07).translate(0.38, 0, 0).rotateY(ang).translate(0, 4.95, 0));
+          fourBulbsG.push(new THREE.CylinderGeometry(0.18, 0.12, 0.38, 6).translate(Math.cos(ang) * 0.72, 5.18, -Math.sin(ang) * 0.72));
+        }
+        const fLamps = [[-19,-9.8],[-6,-9.8],[8,-9.8],[20,-9.8],[-19,9.6],[-5,9.6],[8,9.6],[20,9.6],[-23,0],[23,0]];
+        const fPoles = new THREE.InstancedMesh(safeMerge(fourParts), mIron, fLamps.length), fBulbs = new THREE.InstancedMesh(safeMerge(fourBulbsG), lampMat, fLamps.length);
+        fLamps.forEach(([al, ac], i) => { const p = pLocal(al, ac); dummy.position.set(p.x, terrain.getHeight(p.x, p.z) + 0.36, p.z); dummy.rotation.set(0, piazzaAxisAngle, 0); dummy.scale.setScalar(1); dummy.updateMatrix(); fPoles.setMatrixAt(i, dummy.matrix); fBulbs.setMatrixAt(i, dummy.matrix); });
+        fPoles.instanceMatrix.needsUpdate = fBulbs.instanceMatrix.needsUpdate = true; scene.add(fPoles, fBulbs);
+
+        const lampSpots = [];
+        for (const r of osm.roads) if (r.isMain || r.cls === 'pedestrian') for (let i = 0; i < r.pts.length; i += 2) if (lampSpots.length < 150) lampSpots.push([r.pts[i].x + r.width * 0.56, r.pts[i].z + 0.8]);
+        if (lampSpots.length) {
+          const lpPole = new THREE.CylinderGeometry(0.06, 0.14, 5.1, 6); lpPole.translate(0, 2.55, 0);
+          const lpBulb = new THREE.CylinderGeometry(0.18, 0.12, 0.36, 6); lpBulb.translate(0, 5.2, 0);
+          const lpPoles = new THREE.InstancedMesh(lpPole, mIron, lampSpots.length), lpBulbs = new THREE.InstancedMesh(lpBulb, lampMat, lampSpots.length);
+          lampSpots.forEach(([lx, lz], i) => { dummy.position.set(lx, terrain.getHeight(lx, lz) + 0.32, lz); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(1); dummy.updateMatrix(); lpPoles.setMatrixAt(i, dummy.matrix); lpBulbs.setMatrixAt(i, dummy.matrix); });
+          lpPoles.instanceMatrix.needsUpdate = lpBulbs.instanceMatrix.needsUpdate = true; scene.add(lpPoles, lpBulbs);
+        }
 
         // Countryside: Filari di ulivi e mandorli, Vigneti, Fichi d'India
         const orchardSpots = [];
@@ -991,8 +1459,12 @@ export function buildStandaloneRiesiHtml(): string {
         }
         cInst.instanceMatrix.needsUpdate = true; cInst.computeBoundingSphere(); scene.add(cInst);
 
-        // Parked cars & Italian street signs
-        const carSpots = [], signSpots = [], carCols = ['#e5e7eb','#9ca3af','#374151','#1e3a5f','#7f1d1d'];
+        // Parked compact hatchback cars & Italian street signs
+        const carSpots = [], signSpots = [], carCols = ['#e5e7eb','#9ca3af','#60a5fa','#1e3a5f','#7f1d1d','#374151'];
+        for (const al of [-18, -12, -6, 16]) {
+          const p = pLocal(al, -13.6);
+          if (Math.hypot(p.x - osm.cmCenter.x, p.z - osm.cmCenter.z) > 8.5 && Math.hypot(p.x - cmPose.frontMid.x, p.z - cmPose.frontMid.z) > 9.5) carSpots.push({ x: p.x, z: p.z, ang: piazzaAxisAngle + Math.PI, col: carCols[Math.abs(al) % carCols.length] });
+        }
         for (let rI = 0; rI < osm.roads.length; rI++) {
           const r = osm.roads[rI]; if (r.cls === 'service' || r.cls === 'pedestrian' || r.cls === 'steps') continue;
           for (let i = 0; i < r.pts.length - 1; i++) {
@@ -1000,22 +1472,24 @@ export function buildStandaloneRiesiHtml(): string {
             if (len < 16) continue;
             const ang = Math.atan2(dx, dz), nx = -dz / len, nz = dx / len;
             if (carSpots.length < 130 && (rI + i) % 2 === 0 && r.width >= 5.2) {
-              const side = (rI + i) % 4 === 0 ? -1 : 1;
-              carSpots.push({ x: a.x + dx * 0.45 + nx * side * (r.width * 0.33), z: a.z + dz * 0.45 + nz * side * (r.width * 0.33), ang, col: carCols[(rI + i) % carCols.length] });
+              const side = (rI + i) % 4 === 0 ? -1 : 1, cx = a.x + dx * 0.45 + nx * side * (r.width * 0.33), cz = a.z + dz * 0.45 + nz * side * (r.width * 0.33);
+              if (Math.hypot(cx - osm.cmCenter.x, cz - osm.cmCenter.z) > 9.5) carSpots.push({ x: cx, z: cz, ang, col: carCols[(rI + i) % carCols.length] });
             }
             if (signSpots.length < 90 && (r.isMain || r.cls === 'secondary') && i % 2 === 0) {
-              signSpots.push({ x: a.x + nx * (r.width * 0.56), z: a.z + nz * (r.width * 0.56), ang, oneway: r.oneway });
+              signSpots.push({ x: a.x + nx * (r.width * 0.56), z: a.z + nz * (r.width * 0.56), ang, kind: r.oneway ? 'oneway' : 'stop' });
             }
           }
         }
+        const naifSignP = pLocal(-19, 13.4); signSpots.push({ x: naifSignP.x, z: naifSignP.z, ang: piazzaAxisAngle + Math.PI, kind: 'pedestrian' });
         if (carSpots.length) {
-          const bg = new THREE.BoxGeometry(1.72, 0.65, 3.85); bg.translate(0, 0.52, 0);
-          const cg = new THREE.BoxGeometry(1.48, 0.54, 1.95); cg.translate(0, 1.06, -0.15);
-          const cb = new THREE.InstancedMesh(bg, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.35, metalness: 0.45 }), carSpots.length);
+          const lc = new THREE.BoxGeometry(1.68, 0.56, 3.72); lc.translate(0, 0.48, 0);
+          const hd = new THREE.BoxGeometry(1.56, 0.22, 1.15); hd.rotateX(0.14); hd.translate(0, 0.72, 1.12);
+          const cg = new THREE.BoxGeometry(1.42, 0.52, 1.98); cg.translate(0, 1.02, -0.32);
+          const cb = new THREE.InstancedMesh(safeMerge([lc, hd]), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.28, metalness: 0.48 }), carSpots.length);
           const cc = new THREE.InstancedMesh(cg, new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.15 }), carSpots.length);
           carSpots.forEach((cs, i) => {
             const sl = terrain.getSlope(cs.x, cs.z);
-            dummy.position.set(cs.x, terrain.getHeight(cs.x, cs.z) + 0.28, cs.z); dummy.rotation.set(-sl.dz * 0.5, cs.ang, sl.dx * 0.5); dummy.scale.setScalar(1); dummy.updateMatrix();
+            dummy.position.set(cs.x, terrain.getHeight(cs.x, cs.z) + 0.3, cs.z); dummy.rotation.set(-sl.dz * 0.5, cs.ang, sl.dx * 0.5); dummy.scale.setScalar(1); dummy.updateMatrix();
             cb.setMatrixAt(i, dummy.matrix); cc.setMatrixAt(i, dummy.matrix); cb.setColorAt(i, colTmp.set(cs.col));
           });
           cb.instanceMatrix.needsUpdate = cc.instanceMatrix.needsUpdate = true; if (cb.instanceColor) cb.instanceColor.needsUpdate = true; cb.computeBoundingSphere(); cc.computeBoundingSphere(); scene.add(cb, cc);
@@ -1024,11 +1498,10 @@ export function buildStandaloneRiesiHtml(): string {
           const spG = new THREE.CylinderGeometry(0.035, 0.04, 2.35, 6); spG.translate(0, 1.18, 0);
           const plG = new THREE.BoxGeometry(0.56, 0.56, 0.04); plG.translate(0, 2.32, 0);
           const sPoles = new THREE.InstancedMesh(spG, new THREE.MeshStandardMaterial({ color: '#9ca3af', roughness: 0.4, metalness: 0.7 }), signSpots.length);
-          const owList = signSpots.filter(s => s.oneway), stList = signSpots.filter(s => !s.oneway);
           signSpots.forEach((ss, i) => { dummy.position.set(ss.x, terrain.getHeight(ss.x, ss.z) + 0.35, ss.z); dummy.rotation.set(0, ss.ang, 0); dummy.scale.setScalar(1); dummy.updateMatrix(); sPoles.setMatrixAt(i, dummy.matrix); });
           sPoles.instanceMatrix.needsUpdate = true; scene.add(sPoles);
-          for (const [list, k] of [[owList, 'oneway'], [stList, 'stop']]) {
-            if (!list.length) continue;
+          for (const k of ['oneway', 'stop', 'pedestrian']) {
+            const list = signSpots.filter(s => s.kind === k); if (!list.length) continue;
             const pm = new THREE.InstancedMesh(plG, new THREE.MeshStandardMaterial({ map: makeStreetSignTex(k), roughness: 0.4 }), list.length);
             list.forEach((ss, i) => { dummy.position.set(ss.x, terrain.getHeight(ss.x, ss.z) + 0.35, ss.z); dummy.rotation.set(0, ss.ang, 0); dummy.scale.setScalar(1); dummy.updateMatrix(); pm.setMatrixAt(i, dummy.matrix); });
             pm.instanceMatrix.needsUpdate = true; scene.add(pm);
@@ -1118,29 +1591,113 @@ export function buildStandaloneRiesiHtml(): string {
           if (!hits.length) { searchRes.style.display = 'none'; return; }
           hits.forEach(p => {
             const item = document.createElement('button'); item.className = 'search-item';
-            item.innerHTML = '<span>' + p.name + '</span><span class="search-cat">' + p.category + '</span>';
+            const nSpan = document.createElement('span'); nSpan.textContent = p.name;
+            const cSpan = document.createElement('span'); cSpan.className = 'search-cat'; cSpan.textContent = p.category;
+            item.appendChild(nSpan); item.appendChild(cSpan);
             item.onclick = () => { flyTo(p); searchRes.style.display = 'none'; searchIn.value = p.name; };
             searchRes.appendChild(item);
           });
           searchRes.style.display = 'block';
         };
 
+        const editBtn = document.getElementById('mode-edit'), editBanner = document.getElementById('edit-banner'), editModal = document.getElementById('edit-modal');
+        const editStatusEl = document.getElementById('edit-status'), editNameIn = document.getElementById('edit-shop-name');
+        const editTypeBtns = Array.from(document.querySelectorAll('#edit-type-btns .type-btn'));
+        let editMode = false, selectedEdit = null, selectedKind = 'bar';
+        const setSelectedKind = k => {
+          selectedKind = k;
+          editTypeBtns.forEach(b => b.classList.toggle('active', b.dataset.kind === k));
+        };
+        editTypeBtns.forEach(b => { b.onclick = () => setSelectedKind(b.dataset.kind || 'bar'); });
+        const highlightEdge = (b, edgeIdx) => {
+          clearGroup(editHighlightGroup);
+          if (b.pts.length < 3) return;
+          const p0 = b.pts[edgeIdx % b.pts.length], p1 = b.pts[(edgeIdx + 1) % b.pts.length], dx = p1.x - p0.x, dz = p1.z - p0.z, len = Math.hypot(dx, dz) || 1;
+          const mx = (p0.x + p1.x) * 0.5, mz = (p0.z + p1.z) * 0.5;
+          let nx = -dz / len, nz = dx / len;
+          if (nx * (mx - b.center.x) + nz * (mz - b.center.z) < 0) { nx = -nx; nz = -nz; }
+          const box = new THREE.Mesh(new THREE.BoxGeometry(Math.max(2.6, Math.min(len, 8.5)), 3.4, 0.55), new THREE.MeshBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.42, depthWrite: false }));
+          box.position.set(mx + nx * 0.35, terrain.getHeight(mx, mz) + 1.85, mz + nz * 0.35);
+          box.rotation.y = Math.atan2(nx, nz); editHighlightGroup.add(box);
+        };
+        const toggleEditMode = force => {
+          editMode = typeof force === 'boolean' ? force : !editMode;
+          editBtn.classList.toggle('active', editMode);
+          editBanner.style.display = editMode ? 'block' : 'none';
+          renderer.domElement.style.cursor = editMode ? 'crosshair' : '';
+          if (!editMode) { selectedEdit = null; editModal.style.display = 'none'; clearGroup(editHighlightGroup); }
+        };
+        editBtn.onclick = () => toggleEditMode();
+        document.getElementById('close-edit-btn').onclick = () => { selectedEdit = null; editModal.style.display = 'none'; clearGroup(editHighlightGroup); };
+        document.getElementById('save-shop-btn').onclick = () => {
+          if (!selectedEdit) return;
+          const nm = editNameIn.value.trim(); if (!nm) return;
+          buildingEdits.set(selectedEdit.b.id, { action: 'shop', name: nm, tipo: selectedKind, edgeIdx: selectedEdit.edgeIdx });
+          saveBuildingEdits(); rebuildGroundFloors();
+          editStatusEl.textContent = 'Attività attuale: ' + nm;
+        };
+        document.getElementById('res-shop-btn').onclick = () => {
+          if (!selectedEdit) return;
+          buildingEdits.set(selectedEdit.b.id, { action: 'residential' });
+          saveBuildingEdits(); rebuildGroundFloors();
+          editNameIn.value = ''; editStatusEl.textContent = 'Abitazione residenziale';
+        };
+
         window.addEventListener('keydown', e => {
-          if (document.activeElement === searchIn) return;
+          if (document.activeElement === searchIn || document.activeElement === editNameIn) return;
           keys[e.code] = true;
           if (e.code === 'KeyH') toggleDock.click();
           if (['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) flyActive = false;
         });
         window.addEventListener('keyup', e => { keys[e.code] = false; });
 
-        let dragging = false, lx = 0, ly = 0;
-        renderer.domElement.addEventListener('pointerdown', e => { dragging = true; lx = e.clientX; ly = e.clientY; flyActive = false; });
+        const raycaster = new THREE.Raycaster(), ptrVec = new THREE.Vector2();
+        let dragging = false, lx = 0, ly = 0, downX = 0, downY = 0;
+        renderer.domElement.addEventListener('pointerdown', e => { dragging = true; lx = downX = e.clientX; ly = downY = e.clientY; flyActive = false; });
         window.addEventListener('pointermove', e => {
           if (!dragging || mode !== 'street') return;
           yaw -= (e.clientX - lx) * 0.0038; pitch = THREE.MathUtils.clamp(pitch - (e.clientY - ly) * 0.0032, -1.15, 1.25);
           lx = e.clientX; ly = e.clientY;
         });
-        window.addEventListener('pointerup', () => dragging = false);
+        window.addEventListener('pointerup', e => {
+          const moved = dragging && Math.hypot(e.clientX - downX, e.clientY - downY) > 4;
+          dragging = false;
+          if (!moved && editMode && buildingMeshes.length) {
+            const rect = renderer.domElement.getBoundingClientRect();
+            ptrVec.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+            ptrVec.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+            raycaster.setFromCamera(ptrVec, camera);
+            const hits = raycaster.intersectObjects(buildingMeshes, false);
+            if (hits.length) {
+              const pt = hits[0].point;
+              let picked = osm.buildings.find(b => b.style !== 'chiesa-madre' && b.style !== 'church' && b.style !== 'municipio' && pointInPoly(pt.x, pt.z, b.pts));
+              if (!picked) {
+                let bestD = 18;
+                for (const b of osm.buildings) {
+                  if (b.style === 'chiesa-madre' || b.style === 'church' || b.style === 'municipio') continue;
+                  const d = Math.hypot(b.center.x - pt.x, b.center.z - pt.z);
+                  if (d < bestD) { bestD = d; picked = b; }
+                }
+              }
+              if (picked && picked.pts.length >= 3) {
+                let bestEdge = 0, bestED = Infinity;
+                for (let i = 0; i < picked.pts.length; i++) {
+                  const a = picked.pts[i], c = picked.pts[(i + 1) % picked.pts.length];
+                  if (Math.hypot(c.x - a.x, c.z - a.z) < 2.8) continue;
+                  const d = Math.hypot((a.x + c.x) * 0.5 - pt.x, (a.z + c.z) * 0.5 - pt.z);
+                  if (d < bestED) { bestED = d; bestEdge = i; }
+                }
+                highlightEdge(picked, bestEdge);
+                const act = getActiveShop(picked);
+                selectedEdit = { b: picked, edgeIdx: bestEdge };
+                editStatusEl.textContent = act ? 'Attività attuale: ' + act.name : 'Abitazione residenziale';
+                editNameIn.value = act ? act.name : '';
+                setSelectedKind(act ? (act.kind === 'banca' ? 'negozio' : act.kind) : 'bar');
+                editModal.style.display = 'flex';
+              }
+            }
+          }
+        });
         window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
 
         const clock = new THREE.Clock(), fwdV = new THREE.Vector3(), rightV = new THREE.Vector3(), moveV = new THREE.Vector3(), telemetryEl = document.getElementById('telemetry');

@@ -348,41 +348,102 @@ export class PedestrianSystem {
     };
 
     const pg = this.osm.piazzaGaribaldiCenter;
-    addObs(pg.x - 10, pg.z + 6, 4.3); // Monumento ai Caduti
-    addObs(pg.x - 16, pg.z - 10, 4.1);
-    addObs(pg.x + 15, pg.z + 10, 4.1);
-    addObs(pg.x - 15, pg.z + 14, 4.1);
-    addObs(pg.x + 17, pg.z - 12, 1.5);
+    let piazzaAxisAngle = -0.34;
+    const piazzaPoly = this.osm.piazzaGaribaldiPolygon;
+    if (piazzaPoly && piazzaPoly.length >= 3) {
+      let bestLen = 0;
+      for (let i = 0; i < piazzaPoly.length; i++) {
+        const a = piazzaPoly[i];
+        const b = piazzaPoly[(i + 1) % piazzaPoly.length];
+        const len = Math.hypot(b.x - a.x, b.z - a.z);
+        if (len > bestLen) {
+          bestLen = len;
+          piazzaAxisAngle = Math.atan2(b.x - a.x, b.z - a.z);
+        }
+      }
+      if (Math.abs(Math.cos(piazzaAxisAngle)) < 0.35) {
+        piazzaAxisAngle += Math.PI * 0.5;
+      }
+      if (Math.cos(piazzaAxisAngle) < 0) {
+        piazzaAxisAngle += Math.PI;
+      }
+    }
+    const sinA = Math.sin(piazzaAxisAngle);
+    const cosA = Math.cos(piazzaAxisAngle);
+    const pLocal = (along: number, across: number) => ({
+      x: pg.x + along * sinA + across * cosA,
+      z: pg.z + along * cosA - across * sinA,
+    });
 
-    // Piazza Garibaldi benches
-    for (const [bx, bz] of [
-      [-19, -4],
-      [-19, 4],
-      [-5, -15],
-      [5, -15],
-      [18, 2],
-      [6, 15],
-      [-6, 15],
+    // Piazza Garibaldi travertine benches
+    for (const [along, across] of [
+      [-17, -7.8],
+      [-11, -7.8],
+      [-5, -7.8],
+      [1, -7.8],
+      [7, -7.8],
+      [13, -7.8],
+      [-17, 7.6],
+      [-7, 7.6],
+      [3, 7.6],
+      [12, 7.6],
+      [18, 7.6],
+      [20, 0],
     ]) {
-      addObs(pg.x + bx, pg.z + bz, 1.45);
+      const p = pLocal(along, across);
+      addObs(p.x, p.z, 1.3);
+    }
+
+    // Square concrete citrus tree planters
+    for (const [along, across] of [
+      [-14, -8.2],
+      [-2, -8.2],
+      [10, -8.2],
+      [18, -8.2],
+      [-14, 8.0],
+      [-1, 8.0],
+      [9, 8.0],
+      [17, 8.0],
+    ]) {
+      const p = pLocal(along, across);
+      addObs(p.x, p.z, 1.05);
+    }
+
+    // Carved limestone totem & putto pedestal
+    const totemP = pLocal(4, -7.2);
+    addObs(totemP.x, totemP.z, 0.85);
+    const puttoP = pLocal(-4.5, 6.2);
+    addObs(puttoP.x, puttoP.z, 1.0);
+
+    // Bar Naif white steel pergola & tables
+    for (const along of [-15, -12, -9]) {
+      const np = pLocal(along, 10.6);
+      addObs(np.x, np.z, 2.5);
     }
 
     // Church facades / entrance steps and Municipio palazzo footprint
     addObs(this.osm.chiesaMadreCenter.x, this.osm.chiesaMadreCenter.z, 9.5);
+    if (this.osm.chiesaMadreFootprint && this.osm.chiesaMadreFootprint.points.length >= 3) {
+      let bestDist = Infinity;
+      let frontMid = this.osm.chiesaMadreCenter;
+      const pts = this.osm.chiesaMadreFootprint.points;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        if (Math.hypot(b.x - a.x, b.z - a.z) < 4) continue;
+        const mx = (a.x + b.x) * 0.5;
+        const mz = (a.z + b.z) * 0.5;
+        const d = Math.hypot(pg.x - mx, pg.z - mz);
+        if (d < bestDist) {
+          bestDist = d;
+          frontMid = { x: mx, z: mz };
+        }
+      }
+      addObs(frontMid.x, frontMid.z, 7.5);
+    }
     addObs(this.osm.crocifissoCenter.x, this.osm.crocifissoCenter.z, 8.2);
     addObs(this.osm.sanGiovanniBoscoCenter.x, this.osm.sanGiovanniBoscoCenter.z, 8.5);
     addObs(this.osm.municipioCenter.x, this.osm.municipioCenter.z, 11.2);
-
-    for (const [dx, dz] of [
-      [-19, -16],
-      [-15, -16],
-      [12, 18],
-      [16, 18],
-      [25, -55],
-      [28, -60],
-    ]) {
-      addObs(pg.x + dx, pg.z + dz, 1.7);
-    }
 
     const vc = this.osm.villaComunaleCenter;
     addObs(vc.x, vc.z, 4.8);
@@ -899,10 +960,31 @@ export class PedestrianSystem {
     const pg = this.osm.piazzaGaribaldiCenter;
     const poly = this.osm.piazzaGaribaldiPolygon;
 
+    let axisAng = -0.34;
+    if (poly && poly.length >= 3) {
+      let bestLen = 0;
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i];
+        const b = poly[(i + 1) % poly.length];
+        const len = Math.hypot(b.x - a.x, b.z - a.z);
+        if (len > bestLen) {
+          bestLen = len;
+          axisAng = Math.atan2(b.x - a.x, b.z - a.z);
+        }
+      }
+      if (Math.abs(Math.cos(axisAng)) < 0.35) axisAng += Math.PI * 0.5;
+    }
+    const sA = Math.sin(axisAng);
+    const cA = Math.cos(axisAng);
+    const pLoc = (along: number, across: number): [number, number] => [
+      pg.x + along * sA + across * cA,
+      pg.z + along * cA - across * sA,
+    ];
+
     const idealAnchors: Array<[number, number]> = [
-      [sg.x + 1.0, sg.z - 2.0], // Group 0: Sagrato Chiesa Madre (open parvis between Basilica & Piazza)
-      [pg.x + 8.0, pg.z + 10.0], // Group 1: South-east Piazza Garibaldi promenade
-      [pg.x + 7.0, pg.z - 8.5], // Group 2: North-east Piazza Garibaldi promenade
+      [sg.x + 1.0, sg.z - 2.0], // Group 0: Sagrato Chiesa Madre (west promenade edge)
+      pLoc(11.0, 1.5), // Group 1: South-east open geometric promenade
+      pLoc(-5.5, -1.0), // Group 2: Central-north open geometric promenade
     ];
 
     const chosenAnchors: Array<{ x: number; z: number }> = [];

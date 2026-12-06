@@ -11,11 +11,20 @@ import {
   ChevronDown,
   ChevronUp,
   RotateCcw,
+  Pencil,
+  Store,
+  Home,
+  X,
 } from 'lucide-react';
 import { fetchRiesiTerrain, TerrainModel } from './riesi/geo';
-import { fetchRiesiOsmData, PointOfInterest, RiesiOsmData } from './riesi/osm';
+import { fetchRiesiOsmData, PointOfInterest, RiesiOsmData, ShopKind } from './riesi/osm';
 import { buildStandaloneRiesiHtml } from './riesi/standaloneHtml';
-import { ExploreMode, RiesiWorldEngine, TelemetrySnapshot } from './riesi/worldEngine';
+import {
+  BuildingEditSelection,
+  ExploreMode,
+  RiesiWorldEngine,
+  TelemetrySnapshot,
+} from './riesi/worldEngine';
 
 function formatSunHour(hour: number): string {
   const h = Math.floor(hour);
@@ -46,6 +55,11 @@ export default function App() {
   const [searchFocused, setSearchFocused] = useState(false);
   const [selectedPoi, setSelectedPoi] = useState<PointOfInterest | null>(null);
 
+  const [editMode, setEditMode] = useState(false);
+  const [editSelection, setEditSelection] = useState<BuildingEditSelection | null>(null);
+  const [shopNameInput, setShopNameInput] = useState('');
+  const [shopKindInput, setShopKindInput] = useState<ShopKind>('bar');
+
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>({
     lat: 37.2844,
     lon: 14.0828,
@@ -58,6 +72,8 @@ export default function App() {
     let cancelled = false;
     setLoading(true);
     setErrorMsg(null);
+    setEditMode(false);
+    setEditSelection(null);
 
     async function loadWorld() {
       try {
@@ -88,6 +104,14 @@ export default function App() {
           },
           onSelectPoi: (poi) => {
             if (!cancelled) setSelectedPoi(poi);
+          },
+          onSelectBuildingForEdit: (sel) => {
+            if (cancelled) return;
+            setEditSelection(sel);
+            if (sel) {
+              setShopNameInput(sel.activeShop?.name ?? '');
+              setShopKindInput(sel.activeShop?.kind ?? 'bar');
+            }
           },
         });
         engineRef.current = engine;
@@ -152,6 +176,43 @@ export default function App() {
   const handleFogChange = (val: number) => {
     setFogLevel(val);
     engineRef.current?.setFogLevel(val);
+  };
+
+  const handleToggleEditMode = () => {
+    setEditMode((prev) => {
+      const next = !prev;
+      engineRef.current?.setEditMode(next);
+      if (!next) setEditSelection(null);
+      return next;
+    });
+  };
+
+  const handleSaveShopEdit = () => {
+    if (!editSelection) return;
+    const trimmed = shopNameInput.trim();
+    if (!trimmed) return;
+    engineRef.current?.applyBuildingEdit(editSelection.building.id, {
+      action: 'shop',
+      name: trimmed,
+      tipo: shopKindInput,
+      edgeIdx: editSelection.edgeIdx,
+    });
+    const updated = engineRef.current?.getActiveShopForBuilding(editSelection.building) ?? {
+      name: trimmed,
+      kind: shopKindInput,
+      source: 'custom',
+      edgeIdx: editSelection.edgeIdx,
+    };
+    setEditSelection({ ...editSelection, activeShop: updated });
+  };
+
+  const handleSetResidentialEdit = () => {
+    if (!editSelection) return;
+    engineRef.current?.applyBuildingEdit(editSelection.building.id, {
+      action: 'residential',
+    });
+    setShopNameInput('');
+    setEditSelection({ ...editSelection, activeShop: null });
   };
 
   const handleDownloadStandaloneHtml = () => {
@@ -255,7 +316,7 @@ export default function App() {
       </header>
 
       {/* Active Landmark Selection Banner (subtle, non-intrusive) */}
-      {selectedPoi && !loading && (
+      {selectedPoi && !loading && !editMode && (
         <div className="fixed top-24 left-4 z-10 pointer-events-auto bg-stone-950/88 border border-white/12 rounded-lg px-3 py-1.5 text-xs text-stone-300 flex items-center gap-2">
           <MapPin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
           <span className="font-medium text-stone-100">{selectedPoi.name}</span>
@@ -265,6 +326,100 @@ export default function App() {
               <span className="text-stone-400">{selectedPoi.subtitle}</span>
             </>
           )}
+        </div>
+      )}
+
+      {/* Building Edit Mode Banner */}
+      {editMode && !loading && (
+        <div className="fixed top-24 left-4 z-20 pointer-events-auto bg-amber-500/95 text-stone-950 rounded-xl px-3.5 py-2 text-xs font-semibold shadow-lg flex items-center gap-2">
+          <Pencil className="w-3.5 h-3.5 shrink-0" />
+          <span>
+            Modalità Modifica Edificio: clicca su un edificio per aggiungere o rimuovere un negozio
+          </span>
+        </div>
+      )}
+
+      {/* Building Edit Modal Card */}
+      {editMode && editSelection && !loading && (
+        <div className="fixed top-36 left-4 z-30 w-[min(370px,calc(100vw-2rem))] bg-stone-950/96 border border-amber-500/40 rounded-2xl p-4 shadow-2xl text-stone-100 flex flex-col gap-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold uppercase tracking-wide text-amber-400">
+                Piano Terra Edificio
+              </div>
+              <div className="text-sm font-semibold text-stone-50 mt-0.5">
+                {editSelection.activeShop
+                  ? `Attività attuale: ${editSelection.activeShop.name}`
+                  : 'Abitazione residenziale'}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setEditSelection(null)}
+              className="p-1 text-stone-400 hover:text-stone-100 rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
+              aria-label="Chiudi scheda edificio"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <label className="flex flex-col gap-1 text-xs text-stone-300">
+            <span>Nome reale sull&apos;insegna</span>
+            <input
+              type="text"
+              value={shopNameInput}
+              onChange={(e) => setShopNameInput(e.target.value)}
+              placeholder="Es. Bar Naif, Farmacia Verso..."
+              className="w-full bg-stone-900 border border-white/15 focus:border-amber-500 rounded-lg px-3 py-2 text-sm text-stone-100 placeholder:text-stone-500 outline-none"
+            />
+          </label>
+
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs text-stone-300">Tipologia attività</span>
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  { id: 'bar', label: 'Bar con tavolini' },
+                  { id: 'negozio', label: 'Negozio / Vetrina' },
+                  { id: 'panificio', label: 'Panificio / Alimentari' },
+                  { id: 'farmacia', label: 'Farmacia / Servizi' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setShopKindInput(opt.id)}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-medium text-left transition-colors cursor-pointer ${
+                    shopKindInput === opt.id
+                      ? 'bg-amber-500 text-stone-950 font-semibold'
+                      : 'bg-white/7 text-stone-200 hover:bg-white/14 border border-white/10'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              disabled={!shopNameInput.trim()}
+              onClick={handleSaveShopEdit}
+              className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-45 disabled:pointer-events-none text-stone-950 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+            >
+              <Store className="w-3.5 h-3.5" />
+              <span>Salva Negozio</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSetResidentialEdit}
+              className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-white/8 hover:bg-white/15 border border-white/12 text-stone-200 text-xs font-medium rounded-lg transition-colors cursor-pointer"
+            >
+              <Home className="w-3.5 h-3.5" />
+              <span>Rimuovi (Abitazione)</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -322,31 +477,46 @@ export default function App() {
               })}
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-white/6 border border-white/10 rounded-xl">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => handleModeChange('aerial')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  mode === 'aerial'
-                    ? 'bg-amber-500 text-stone-950 font-semibold'
-                    : 'text-stone-300 hover:text-white'
+                onClick={handleToggleEditMode}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
+                  editMode
+                    ? 'bg-amber-500 text-stone-950 border-amber-400 font-semibold'
+                    : 'bg-white/7 text-stone-200 hover:bg-white/14 border-white/10'
                 }`}
               >
-                <Eye className="w-3.5 h-3.5" />
-                <span>Vista Aerea</span>
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Modifica Edifici</span>
               </button>
-              <button
-                type="button"
-                onClick={() => handleModeChange('street')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  mode === 'street'
-                    ? 'bg-amber-500 text-stone-950 font-semibold'
-                    : 'text-stone-300 hover:text-white'
-                }`}
-              >
-                <Footprints className="w-3.5 h-3.5" />
-                <span>Vista Strada</span>
-              </button>
+
+              <div className="flex items-center gap-1 p-1 bg-white/6 border border-white/10 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => handleModeChange('aerial')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    mode === 'aerial'
+                      ? 'bg-amber-500 text-stone-950 font-semibold'
+                      : 'text-stone-300 hover:text-white'
+                  }`}
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>Vista Aerea</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleModeChange('street')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    mode === 'street'
+                      ? 'bg-amber-500 text-stone-950 font-semibold'
+                      : 'text-stone-300 hover:text-white'
+                  }`}
+                >
+                  <Footprints className="w-3.5 h-3.5" />
+                  <span>Vista Strada</span>
+                </button>
+              </div>
             </div>
           </div>
 
