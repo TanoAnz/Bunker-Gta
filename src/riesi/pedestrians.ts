@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import { LocalPoint, TerrainModel } from './geo';
 import { RiesiOsmData } from './osm';
+import {
+  NpcAgeGroup,
+  NpcAppearance,
+  NpcGender,
+  NpcInstancedRig,
+  NpcOutfitStyle,
+  NpcPose,
+  NpcRigCounts,
+} from './npcRig';
 
 interface NavEdge {
   to: number;
@@ -34,102 +43,132 @@ interface BuildingCollider {
   points: LocalPoint[];
 }
 
-interface NpcProfile {
-  heightScale: number;
-  widthScale: number;
-  depthScale: number;
-  baseSpeed: number;
-  strideFreq: number;
-  skinColor: THREE.Color;
-  topColor: THREE.Color;
-  bottomColor: THREE.Color;
-  shoeColor: THREE.Color;
-  hairColor: THREE.Color;
-  headgearKind: 0 | 1 | 2; // 0: short hair, 1: long hair, 2: coppola/hat
-  useSkirt: boolean;
-  hasBag: boolean;
-  bagColor: THREE.Color;
-  hunch: number; // subtle forward posture for older villagers
-  seed: number;
+interface CarRoadSegment {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  halfWidth: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
 }
+
+type TownBehaviorState = 'walking' | 'pausing' | 'chatting';
+type ElderBehaviorState =
+  | 'in_group'
+  | 'waving_peer'
+  | 'walking_to_pair'
+  | 'pair_chatting'
+  | 'walking_back'
+  | 'short_stroll';
 
 interface NpcAgent {
   id: number;
-  profile: NpcProfile;
+  role: 'town' | 'piazza_elder';
+  appearance: NpcAppearance;
+  pose: NpcPose;
+  seed: number;
 
-  // Graph navigation
+  // Town road-graph navigation
   fromNode: number;
   toNode: number;
-  prevNode: number;
   edgeIndex: number;
-  progress: number; // 0..1 along current edge
+  progress: number;
   edgeLength: number;
   lateralSide: -1 | 1;
-  lateralFrac: number; // slight per-pedestrian lane variation
+  lateralFrac: number;
+  baseSpeed: number;
+  strideFreq: number;
+  currentSpeed: number;
 
-  // World transform & smoothing
-  x: number;
-  y: number;
-  z: number;
-  yaw: number;
+  // Town autonomous behavior
+  townState: TownBehaviorState;
+  stateTimer: number;
+  chatPartnerId: number;
+  chatCooldown: number;
   targetX: number;
   targetZ: number;
-
-  // Behavior & gait
-  state: 'walking' | 'pausing';
-  stateTimer: number;
-  walkBlend: number; // 0 = idle, 1 = full walk
-  gaitPhase: number;
-  currentSpeed: number;
   avoidOffsetX: number;
   avoidOffsetZ: number;
 
-  // Distance LOD & throttled update accumulator
-  farAccumDt: number;
+  // Piazza Chiesa Madre elder group assignment & behavior
+  elderGroupId: -1 | 0 | 1 | 2;
+  elderSlotIdx: number;
+  homeX: number;
+  homeZ: number;
+  homeYaw: number;
+  elderState: ElderBehaviorState;
+  elderTimer: number;
+  partnerId: number;
+  meetX: number;
+  meetZ: number;
+  microOffsetX: number;
+  microOffsetZ: number;
+  microShiftTimer: number;
+  nodTimer: number;
+  nodStrength: number;
+  gestureSeed: number;
+
+  // Facial animation & blink
+  blinkTimer: number;
+  blinkProgress: number;
+
+  // Throttled background AI accumulator
+  accumDt: number;
 }
 
-// Pre-allocated scratch math objects (zero GC in render loop)
-const _mat4 = new THREE.Matrix4();
-const _matRoot = new THREE.Matrix4();
-const _matTorso = new THREE.Matrix4();
-const _matHead = new THREE.Matrix4();
-const _matHip = new THREE.Matrix4();
-const _matKnee = new THREE.Matrix4();
-const _matShoulder = new THREE.Matrix4();
-const _matElbow = new THREE.Matrix4();
-const _matLocal = new THREE.Matrix4();
-const _vecPos = new THREE.Vector3();
-const _vecScale = new THREE.Vector3();
-const _quat = new THREE.Quaternion();
-const _euler = new THREE.Euler();
+interface ElderGroupState {
+  id: 0 | 1 | 2;
+  centerX: number;
+  centerZ: number;
+  memberIds: number[];
+  activeSpeakerSlot: number; // 0..4 or -1 during natural group pause
+  turnTimer: number;
+  laughTimer: number;
+}
 
-const SKIN_PALETTE = ['#f0c8a8', '#e2b492', '#d5a27c', '#f3d2bc', '#c68c65', '#e9be9e'];
-const TOP_PALETTE = [
-  '#f4efe6', // linen cream
-  '#2d4a63', // mediterranean navy
-  '#5c6f4e', // olive
-  '#9e4b35', // terracotta
-  '#42464d', // charcoal
-  '#7ba0c4', // sky cotton shirt
-  '#c9964c', // warm ochre
-  '#7a313a', // wine/burgundy
-  '#dcd5c7', // sand polo
-  '#355e58', // teal green
-  '#6c584c', // warm brown
-];
-const BOTTOM_PALETTE = [
-  '#243044', // dark denim
-  '#33363b', // charcoal slacks
-  '#8c7b65', // khaki chinos
-  '#bcae96', // beige linen
-  '#1f242d', // black trousers
-  '#4b586e', // mid denim
-  '#57483d', // brown corduroy
-];
-const SHOE_PALETTE = ['#1f1d1b', '#3f2e22', '#524942', '#d6d3cd', '#27272a'];
-const HAIR_PALETTE = ['#1f1916', '#3b2b22', '#594030', '#7c7874', '#d4d0c8', '#6b4c35'];
-const HAT_PALETTE = ['#3a3530', '#6d5c49', '#2b323b', '#8e7c63', '#524940'];
-const BAG_PALETTE = ['#5c3d28', '#27272a', '#7c2d12', '#1e3a5f', '#6b5b47'];
+export interface PedestrianStats {
+  total: number;
+  men: number;
+  women: number;
+  eldersInPiazza: number;
+  elderGroups: [number, number, number];
+  groupCenters: Array<{ x: number; z: number }>;
+  piazzaChiesaMadreCenter: { x: number; z: number };
+  rigCounts: NpcRigCounts;
+}
+
+const TOTAL_NPCS = 200;
+const TARGET_MEN = 100;
+const PIAZZA_ELDER_COUNT = 15; // 3 groups of 5, included inside TOTAL_NPCS
+
+// Pre-allocated scratch helpers (zero GC in loop)
+const _projScreenMat = new THREE.Matrix4();
+const _frustum = new THREE.Frustum();
+const _cullSphere = new THREE.Sphere();
+
+const SKIN_TONES = ['#f3d4bd', '#ecc2a3', '#dfb08c', '#d19c76', '#c28860', '#f0cbb0'];
+const LIP_TONES = ['#b96f66', '#a85f58', '#c67d73', '#96544e', '#b36b62'];
+const IRIS_TONES = ['#3b2618', '#52341e', '#6d4c2a', '#4c6138', '#3e5d75', '#2a1d15'];
+const HAIR_YOUNG_ADULT = ['#1b1614', '#2f221b', '#4d3627', '#6c4d36', '#8b6848', '#251d1a'];
+const HAIR_ELDER = ['#d8d4cc', '#b8b3aa', '#8f8b84', '#e5e2dc', '#76726c'];
+const HAT_COLORS = ['#3b3630', '#635343', '#2c333c', '#7c6b54', '#4d4740'];
+
+const TOP_CASUAL = ['#f2ede4', '#314f69', '#5a6e4c', '#9e4c36', '#464a52', '#7da0c4', '#c9954b', '#7a333b', '#dcd4c5'];
+const TOP_SPORTY = ['#2563eb', '#dc2626', '#16a34a', '#ea580c', '#334155', '#e5e7eb', '#0d9488', '#4f46e5'];
+const TOP_ELEGANT = ['#1f242d', '#3a3430', '#f5f2eb', '#2b3e52', '#5b2333', '#495057', '#6b5b4b'];
+const TOP_ELDER = ['#e6dfd3', '#4a5568', '#5c5045', '#3d4f5f', '#6b5d4d', '#7c6f64', '#4a5a48', '#8a7a68'];
+
+const BOTTOM_CASUAL = ['#243044', '#33363b', '#8c7b65', '#bbae96', '#4b586e', '#57483d'];
+const BOTTOM_SPORTY = ['#1e293b', '#334155', '#475569', '#27272a', '#1f3a5f'];
+const BOTTOM_ELEGANT = ['#18181b', '#27272a', '#3f3b38', '#1e293b', '#4b443e'];
+const BOTTOM_ELDER = ['#33363b', '#4a433d', '#29303b', '#5c5248', '#3f3f46', '#6b6157'];
+
+const SHOE_COLORS = ['#1c1917', '#3b2b20', '#4f463f', '#d6d3cd', '#27272a'];
+const BAG_COLORS = ['#5c3d28', '#27272a', '#7c2d12', '#1e3a5f', '#6b5b47'];
+const CANE_COLORS = ['#5c3a21', '#3f2716', '#784e2c', '#292524'];
 
 function seededRandom(seed: number): () => number {
   let s = (seed * 1664525 + 1013904223) >>> 0;
@@ -161,6 +200,24 @@ function pointInPolygon(x: number, z: number, pts: LocalPoint[]): boolean {
     if (intersect) inside = !inside;
   }
   return inside;
+}
+
+function pointToSegmentDistSq(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number
+): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const lenSq = dx * dx + dz * dz;
+  if (lenSq < 1e-6) return (px - ax) ** 2 + (pz - az) ** 2;
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lenSq));
+  const cx = ax + t * dx;
+  const cz = az + t * dz;
+  return (px - cx) ** 2 + (pz - cz) ** 2;
 }
 
 function closestPointOnPolygonBoundary(
@@ -195,87 +252,25 @@ function closestPointOnPolygonBoundary(
   return { x: bestX, z: bestZ, distSq: bestDistSq };
 }
 
-function createContactShadowTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 64;
-  c.height = 64;
-  const ctx = c.getContext('2d')!;
-  const grad = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
-  grad.addColorStop(0, 'rgba(12, 10, 9, 0.55)');
-  grad.addColorStop(0.55, 'rgba(12, 10, 9, 0.22)');
-  grad.addColorStop(1, 'rgba(12, 10, 9, 0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 64, 64);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function mergeSimpleGeometries(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  let totalVerts = 0;
-  const nonIndexed = geos.map((g) => (g.index ? g.toNonIndexed() : g));
-  for (const g of nonIndexed) {
-    if (!g.attributes.normal) g.computeVertexNormals();
-    totalVerts += g.attributes.position.count;
-  }
-  const positions = new Float32Array(totalVerts * 3);
-  const normals = new Float32Array(totalVerts * 3);
-  let offset = 0;
-  for (const g of nonIndexed) {
-    const pos = g.attributes.position.array as Float32Array;
-    const norm = g.attributes.normal.array as Float32Array;
-    positions.set(pos, offset);
-    normals.set(norm, offset);
-    offset += pos.length;
-    g.dispose();
-  }
-  const merged = new THREE.BufferGeometry();
-  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  return merged;
-}
-
 export class PedestrianSystem {
-  private scene: THREE.Scene;
   private terrain: TerrainModel;
   private osm: RiesiOsmData;
-  private isSoftwareGl: boolean;
+  private rig: NpcInstancedRig;
 
   private nodes: NavNode[] = [];
   private agents: NpcAgent[] = [];
+  private elderGroups: ElderGroupState[] = [];
+  private interGroupTimer = 8.0;
+
   private buildingGrid = new Map<string, BuildingCollider[]>();
   private obstacleGrid = new Map<string, ObstacleCircle[]>();
+  private carRoads: CarRoadSegment[] = [];
   private readonly cellSize = 18;
 
-  // Spatial grid for NPC-to-NPC separation (reused without reallocating buckets)
   private npcGrid = new Map<number, NpcAgent[]>();
-
-  // Instanced articulated meshes (15 total draw calls for all near NPCs + 1 LOD mesh)
-  private readonly maxNpcs = 138;
-  private torsoInst!: THREE.InstancedMesh;
-  private pelvisInst!: THREE.InstancedMesh;
-  private skirtInst!: THREE.InstancedMesh;
-  private headInst!: THREE.InstancedMesh;
-  private hairShortInst!: THREE.InstancedMesh;
-  private hairLongInst!: THREE.InstancedMesh;
-  private hatInst!: THREE.InstancedMesh;
-  private upperArmLInst!: THREE.InstancedMesh;
-  private upperArmRInst!: THREE.InstancedMesh;
-  private forearmLInst!: THREE.InstancedMesh;
-  private forearmRInst!: THREE.InstancedMesh;
-  private thighLInst!: THREE.InstancedMesh;
-  private thighRInst!: THREE.InstancedMesh;
-  private calfLInst!: THREE.InstancedMesh;
-  private calfRInst!: THREE.InstancedMesh;
-  private shoeLInst!: THREE.InstancedMesh;
-  private shoeRInst!: THREE.InstancedMesh;
-  private bagInst!: THREE.InstancedMesh;
-  private shadowInst!: THREE.InstancedMesh;
-  private lodFarInst!: THREE.InstancedMesh;
-
-  private allInstancedMeshes: THREE.InstancedMesh[] = [];
-  private createdTextures: THREE.Texture[] = [];
   private farBatchOffset = 0;
+  private midBatchOffset = 0;
+  private lastRigCounts: NpcRigCounts = { lod0: 0, lod1: 0, lod2: 0, culled: 0 };
 
   constructor(
     scene: THREE.Scene,
@@ -283,15 +278,13 @@ export class PedestrianSystem {
     osm: RiesiOsmData,
     isSoftwareGl: boolean
   ) {
-    this.scene = scene;
     this.terrain = terrain;
     this.osm = osm;
-    this.isSoftwareGl = isSoftwareGl;
+    this.rig = new NpcInstancedRig(scene, TOTAL_NPCS, isSoftwareGl);
 
     this.buildCollisionGrids();
     this.buildNavigationGraph();
-    this.buildInstancedMeshes();
-    this.spawnAgents();
+    this.spawnAllNpcs();
   }
 
   private gridKey(cx: number, cz: number): string {
@@ -299,7 +292,6 @@ export class PedestrianSystem {
   }
 
   private buildCollisionGrids() {
-    // 1. Building colliders
     for (const b of this.osm.buildings) {
       if (b.points.length < 3) continue;
       let minX = Infinity;
@@ -313,10 +305,10 @@ export class PedestrianSystem {
         if (p.z > maxZ) maxZ = p.z;
       }
       const col: BuildingCollider = {
-        minX: minX - 1.0,
-        maxX: maxX + 1.0,
-        minZ: minZ - 1.0,
-        maxZ: maxZ + 1.0,
+        minX: minX - 1.2,
+        maxX: maxX + 1.2,
+        minZ: minZ - 1.2,
+        maxZ: maxZ + 1.2,
         points: b.points,
       };
       const cMinX = Math.floor(col.minX / this.cellSize);
@@ -336,7 +328,6 @@ export class PedestrianSystem {
       }
     }
 
-    // 2. Static obstacle circles (monument, flowerbeds, benches, dehors, fountain, parked cars)
     const addObs = (x: number, z: number, r: number) => {
       const obs: ObstacleCircle = { x, z, r };
       const cMinX = Math.floor((x - r) / this.cellSize);
@@ -357,13 +348,31 @@ export class PedestrianSystem {
     };
 
     const pg = this.osm.piazzaGaribaldiCenter;
-    addObs(pg.x - 10, pg.z + 6, 4.2); // Monumento ai Caduti
-    addObs(pg.x - 16, pg.z - 10, 4.0); // Aiuola NW + palm
-    addObs(pg.x + 15, pg.z + 10, 4.0); // Aiuola SE + palm
-    addObs(pg.x - 15, pg.z + 14, 4.0); // Aiuola SW + palm
-    addObs(pg.x + 17, pg.z - 12, 1.4); // Palm NE
+    addObs(pg.x - 10, pg.z + 6, 4.3); // Monumento ai Caduti
+    addObs(pg.x - 16, pg.z - 10, 4.1);
+    addObs(pg.x + 15, pg.z + 10, 4.1);
+    addObs(pg.x - 15, pg.z + 14, 4.1);
+    addObs(pg.x + 17, pg.z - 12, 1.5);
 
-    // Bar dehors tables
+    // Piazza Garibaldi benches
+    for (const [bx, bz] of [
+      [-19, -4],
+      [-19, 4],
+      [-5, -15],
+      [5, -15],
+      [18, 2],
+      [6, 15],
+      [-6, 15],
+    ]) {
+      addObs(pg.x + bx, pg.z + bz, 1.45);
+    }
+
+    // Church facades / entrance steps and Municipio palazzo footprint
+    addObs(this.osm.chiesaMadreCenter.x, this.osm.chiesaMadreCenter.z, 9.5);
+    addObs(this.osm.crocifissoCenter.x, this.osm.crocifissoCenter.z, 8.2);
+    addObs(this.osm.sanGiovanniBoscoCenter.x, this.osm.sanGiovanniBoscoCenter.z, 8.5);
+    addObs(this.osm.municipioCenter.x, this.osm.municipioCenter.z, 11.2);
+
     for (const [dx, dz] of [
       [-19, -16],
       [-15, -16],
@@ -372,12 +381,11 @@ export class PedestrianSystem {
       [25, -55],
       [28, -60],
     ]) {
-      addObs(pg.x + dx, pg.z + dz, 1.6);
+      addObs(pg.x + dx, pg.z + dz, 1.7);
     }
 
-    // Villa Comunale fountain & trees
     const vc = this.osm.villaComunaleCenter;
-    addObs(vc.x, vc.z, 4.7);
+    addObs(vc.x, vc.z, 4.8);
     for (const [tx, tz] of [
       [-16, -12],
       [-8, -13],
@@ -392,10 +400,39 @@ export class PedestrianSystem {
       [8, 13],
       [18, 5],
     ]) {
-      addObs(vc.x + tx, vc.z + tz, 1.2);
+      addObs(vc.x + tx, vc.z + tz, 1.3);
     }
 
-    // Parked car obstacles (matching buildCarsAndStreetSigns placement)
+    // Track vehicle carriageways so piazza elder groups never stand in traffic lanes
+    for (const r of this.osm.roads) {
+      const isCarRoad =
+        r.roadClass === 'primary' ||
+        r.roadClass === 'secondary' ||
+        r.roadClass === 'tertiary' ||
+        r.roadClass === 'residential';
+      if (!isCarRoad || r.points.length < 2) continue;
+      const hw = r.width * 0.5;
+      for (let i = 0; i < r.points.length - 1; i++) {
+        const a = r.points[i];
+        const b = r.points[i + 1];
+        if (Math.hypot(a.x - pg.x, a.z - pg.z) > 120 && Math.hypot(b.x - pg.x, b.z - pg.z) > 120) {
+          continue;
+        }
+        this.carRoads.push({
+          ax: a.x,
+          az: a.z,
+          bx: b.x,
+          bz: b.z,
+          halfWidth: hw,
+          minX: Math.min(a.x, b.x) - hw - 3,
+          maxX: Math.max(a.x, b.x) + hw + 3,
+          minZ: Math.min(a.z, b.z) - hw - 3,
+          maxZ: Math.max(a.z, b.z) + hw + 3,
+        });
+      }
+    }
+
+    // Parked car obstacles
     let carCount = 0;
     for (let rIdx = 0; rIdx < this.osm.roads.length && carCount < 130; rIdx++) {
       const r = this.osm.roads[rIdx];
@@ -419,6 +456,17 @@ export class PedestrianSystem {
     }
   }
 
+  private isOnCarRoad(x: number, z: number, margin: number): boolean {
+    for (const seg of this.carRoads) {
+      if (x < seg.minX || x > seg.maxX || z < seg.minZ || z > seg.maxZ) continue;
+      const limit = seg.halfWidth + margin;
+      if (pointToSegmentDistSq(x, z, seg.ax, seg.az, seg.bx, seg.bz) < limit * limit) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private resolveBuildingPush(x: number, z: number, margin: number): { x: number; z: number; hit: boolean } {
     const cx = Math.floor(x / this.cellSize);
     const cz = Math.floor(z / this.cellSize);
@@ -431,7 +479,12 @@ export class PedestrianSystem {
         const cols = this.buildingGrid.get(this.gridKey(cx + dx, cz + dz));
         if (!cols) continue;
         for (const col of cols) {
-          if (outX < col.minX - margin || outX > col.maxX + margin || outZ < col.minZ - margin || outZ > col.maxZ + margin) {
+          if (
+            outX < col.minX - margin ||
+            outX > col.maxX + margin ||
+            outZ < col.minZ - margin ||
+            outZ > col.maxZ + margin
+          ) {
             continue;
           }
           const inside = pointInPolygon(outX, outZ, col.points);
@@ -457,7 +510,6 @@ export class PedestrianSystem {
       }
     }
 
-    // Push out of static obstacles (monument, fountain, parked cars, trees)
     for (let dx = -1; dx <= 1; dx++) {
       for (let dz = -1; dz <= 1; dz++) {
         const obsList = this.obstacleGrid.get(this.gridKey(cx + dx, cz + dz));
@@ -466,7 +518,7 @@ export class PedestrianSystem {
           const ox = outX - o.x;
           const oz = outZ - o.z;
           const dSq = ox * ox + oz * oz;
-          const minR = o.r + 0.42;
+          const minR = o.r + 0.45;
           if (dSq < minR * minR) {
             const d = Math.sqrt(dSq) || 0.01;
             outX = o.x + (ox / d) * minR;
@@ -488,7 +540,6 @@ export class PedestrianSystem {
       const gx = Math.round(x / snapCell);
       const gz = Math.round(z / snapCell);
 
-      // Search 3x3 neighbor snap cells for existing node within 2.0m
       for (let dx = -1; dx <= 1; dx++) {
         for (let dz = -1; dz <= 1; dz++) {
           const existingId = snapMap.get(`${gx + dx},${gz + dz}`);
@@ -502,7 +553,7 @@ export class PedestrianSystem {
         }
       }
 
-      const pushed = this.resolveBuildingPush(x, z, 0.75);
+      const pushed = this.resolveBuildingPush(x, z, 0.78);
       const id = this.nodes.length;
       this.nodes.push({ id, x: pushed.x, z: pushed.z, edges: [], isPlaza });
       snapMap.set(`${gx},${gz}`, id);
@@ -532,27 +583,24 @@ export class PedestrianSystem {
       }
     };
 
-    // 1. Add real OSM roads within town bounds (~950m from Piazza Garibaldi)
     for (const r of this.osm.roads) {
       if (r.points.length < 2) continue;
       const hasCurb = r.isMainAxis || r.roadClass === 'secondary';
       const isPedestrianZone =
         r.roadClass === 'corso' || r.roadClass === 'pedestrian' || r.roadClass === 'steps';
       const isCorsoOrPiazza = r.roadClass === 'corso';
-      const distCenter = Math.hypot(r.points[0].x, r.points[0].z);
-      if (distCenter > 1050) continue;
+      if (Math.hypot(r.points[0].x, r.points[0].z) > 1080) continue;
 
       const weight = isCorsoOrPiazza
-        ? 3.0
+        ? 2.8
         : r.isMainAxis
         ? 2.2
         : r.roadClass === 'pedestrian' || r.roadClass === 'secondary'
         ? 1.7
         : r.roadClass === 'tertiary' || r.roadClass === 'residential'
-        ? 1.1
+        ? 1.15
         : 0.65;
 
-      // Subdivide very long straight road segments (> 45m) for natural pauses & curve sampling
       let prevId = getOrCreateNode(r.points[0].x, r.points[0].z, isCorsoOrPiazza);
       for (let i = 1; i < r.points.length; i++) {
         const p0 = r.points[i - 1];
@@ -565,7 +613,7 @@ export class PedestrianSystem {
           const t = s / subSteps;
           const nx = p0.x + (p1.x - p0.x) * t;
           const nz = p0.z + (p1.z - p0.z) * t;
-          if (Math.hypot(nx, nz) > 1050) continue;
+          if (Math.hypot(nx, nz) > 1080) continue;
           const nextId = getOrCreateNode(nx, nz, isCorsoOrPiazza);
           linkNodes(prevId, nextId, r.width, hasCurb, isPedestrianZone, isCorsoOrPiazza, weight);
           prevId = nextId;
@@ -573,7 +621,7 @@ export class PedestrianSystem {
       }
     }
 
-    // 2. Stitch Piazza Garibaldi pedestrian promenade loop (avoiding monument & flowerbeds)
+    // Piazza Garibaldi / Sagrato Chiesa Madre pedestrian loop
     const pg = this.osm.piazzaGaribaldiCenter;
     const pgLoopPts: Array<[number, number]> = [
       [pg.x - 22, pg.z - 16],
@@ -587,10 +635,9 @@ export class PedestrianSystem {
     ];
     const pgIds = pgLoopPts.map(([px, pz]) => getOrCreateNode(px, pz, true));
     for (let i = 0; i < pgIds.length; i++) {
-      linkNodes(pgIds[i], pgIds[(i + 1) % pgIds.length], 7.0, false, true, true, 3.2);
+      linkNodes(pgIds[i], pgIds[(i + 1) % pgIds.length], 7.0, false, true, true, 3.0);
     }
 
-    // Connect Piazza Garibaldi loop to nearest street nodes
     for (const pId of pgIds) {
       const pn = this.nodes[pId];
       let bestOther = -1;
@@ -604,11 +651,11 @@ export class PedestrianSystem {
         }
       }
       if (bestOther !== -1) {
-        linkNodes(pId, bestOther, 6.0, false, true, true, 2.5);
+        linkNodes(pId, bestOther, 6.0, false, true, true, 2.4);
       }
     }
 
-    // 3. Stitch Villa Comunale paths (loop around central fountain + cross paths)
+    // Villa Comunale pedestrian loop
     const vc = this.osm.villaComunaleCenter;
     const vcLoopPts: Array<[number, number]> = [
       [vc.x - 20, vc.z],
@@ -622,15 +669,13 @@ export class PedestrianSystem {
     ];
     const vcIds = vcLoopPts.map(([vx, vz]) => getOrCreateNode(vx, vz, true));
     for (let i = 0; i < vcIds.length; i++) {
-      linkNodes(vcIds[i], vcIds[(i + 1) % vcIds.length], 4.2, false, true, true, 2.4);
+      linkNodes(vcIds[i], vcIds[(i + 1) % vcIds.length], 4.2, false, true, true, 2.2);
     }
-    // Cross walks avoiding center fountain (radius 4.7m)
-    linkNodes(vcIds[1], vcIds[3], 4.0, false, true, true, 2.0);
-    linkNodes(vcIds[5], vcIds[7], 4.0, false, true, true, 2.0);
-    linkNodes(vcIds[1], vcIds[7], 4.0, false, true, true, 2.0);
-    linkNodes(vcIds[3], vcIds[5], 4.0, false, true, true, 2.0);
+    linkNodes(vcIds[1], vcIds[3], 4.0, false, true, true, 1.9);
+    linkNodes(vcIds[5], vcIds[7], 4.0, false, true, true, 1.9);
+    linkNodes(vcIds[1], vcIds[7], 4.0, false, true, true, 1.9);
+    linkNodes(vcIds[3], vcIds[5], 4.0, false, true, true, 1.9);
 
-    // Connect Villa Comunale to nearest street nodes
     for (const idx of [0, 2, 4, 6]) {
       const vn = this.nodes[vcIds[idx]];
       let bestOther = -1;
@@ -644,11 +689,11 @@ export class PedestrianSystem {
         }
       }
       if (bestOther !== -1) {
-        linkNodes(vcIds[idx], bestOther, 4.5, false, true, false, 2.0);
+        linkNodes(vcIds[idx], bestOther, 4.5, false, true, false, 1.9);
       }
     }
 
-    // 4. Bridge small dead-end gaps (< 5.5m) to nearby nodes so routes stay interconnected
+    // Bridge dead-end gaps
     for (let i = 0; i < this.nodes.length; i++) {
       const n = this.nodes[i];
       if (n.edges.length > 1) continue;
@@ -669,314 +714,455 @@ export class PedestrianSystem {
     }
   }
 
-  private buildInstancedMeshes() {
-    // Low-poly composite humanoid parts with anatomical bottom/joint pivots
-    const torsoGeo = (() => {
-      const chest = new THREE.CylinderGeometry(0.165, 0.132, 0.46, 8);
-      chest.scale(1.12, 1, 0.68);
-      chest.translate(0, 0.23, 0);
-      const collar = new THREE.CylinderGeometry(0.08, 0.12, 0.06, 8);
-      collar.translate(0, 0.47, 0);
-      return mergeSimpleGeometries([chest, collar]);
-    })();
+  private createAppearance(
+    rng: () => number,
+    gender: NpcGender,
+    ageGroup: NpcAgeGroup,
+    isPiazzaElder: boolean
+  ): NpcAppearance {
+    const outfitStyle: NpcOutfitStyle = isPiazzaElder
+      ? rng() < 0.45
+        ? 'elegant'
+        : 'casual'
+      : ageGroup === 'young'
+      ? rng() < 0.45
+        ? 'sporty'
+        : rng() < 0.85
+        ? 'casual'
+        : 'elegant'
+      : ageGroup === 'adult'
+      ? rng() < 0.34
+        ? 'elegant'
+        : rng() < 0.78
+        ? 'casual'
+        : 'sporty'
+      : rng() < 0.42
+      ? 'elegant'
+      : 'casual';
 
-    const pelvisGeo = (() => {
-      const waist = new THREE.CylinderGeometry(0.135, 0.14, 0.16, 8);
-      waist.scale(1.06, 1, 0.72);
-      waist.translate(0, 0.04, 0);
-      return waist;
-    })();
+    const buildRoll = rng();
+    const widthScale = buildRoll < 0.28 ? 0.88 : buildRoll < 0.74 ? 1.0 : 1.15;
+    const depthScale = buildRoll < 0.28 ? 0.88 : buildRoll < 0.74 ? 1.0 : 1.14;
+    const heightScale =
+      gender === 'female' ? 0.92 + rng() * 0.11 : 0.96 + rng() * 0.13;
 
-    const skirtGeo = (() => {
-      const sk = new THREE.CylinderGeometry(0.135, 0.22, 0.36, 9);
-      sk.scale(1.06, 1, 0.85);
-      sk.translate(0, -0.06, 0);
-      return sk;
-    })();
+    const faceScaleX = 0.92 + rng() * 0.16;
+    const faceScaleY = 0.93 + rng() * 0.14;
+    const faceScaleZ = 0.92 + rng() * 0.15;
+    const headShape: 0 | 1 =
+      gender === 'male' ? (rng() < 0.58 ? 1 : 0) : rng() < 0.74 ? 0 : 1;
+    const noseShape: 0 | 1 | 2 =
+      ageGroup === 'elder' && rng() < 0.48
+        ? 1
+        : rng() < 0.45
+        ? 0
+        : rng() < 0.78
+        ? 1
+        : 2;
 
-    const headGeo = (() => {
-      const neck = new THREE.CylinderGeometry(0.045, 0.052, 0.09, 7);
-      neck.translate(0, 0.04, 0);
-      const skull = new THREE.SphereGeometry(0.105, 9, 8);
-      skull.scale(0.92, 1.12, 0.98);
-      skull.translate(0, 0.175, 0);
-      const nose = new THREE.BoxGeometry(0.026, 0.04, 0.036);
-      nose.translate(0, 0.165, 0.095);
-      return mergeSimpleGeometries([neck, skull, nose]);
-    })();
-
-    const hairShortGeo = (() => {
-      const cap = new THREE.SphereGeometry(0.111, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.58);
-      cap.scale(0.94, 1.08, 1.02);
-      cap.translate(0, 0.185, -0.012);
-      const back = new THREE.BoxGeometry(0.175, 0.11, 0.08);
-      back.translate(0, 0.16, -0.072);
-      return mergeSimpleGeometries([cap, back]);
-    })();
-
-    const hairLongGeo = (() => {
-      const cap = new THREE.SphereGeometry(0.113, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.6);
-      cap.scale(0.96, 1.1, 1.04);
-      cap.translate(0, 0.185, -0.014);
-      const drape = new THREE.CylinderGeometry(0.095, 0.125, 0.23, 8);
-      drape.scale(0.95, 1, 0.65);
-      drape.translate(0, 0.09, -0.068);
-      return mergeSimpleGeometries([cap, drape]);
-    })();
-
-    const hatGeo = (() => {
-      // Classic Sicilian coppola / cap
-      const crown = new THREE.CylinderGeometry(0.108, 0.116, 0.07, 9);
-      crown.scale(0.95, 1, 1.12);
-      crown.translate(0, 0.255, -0.005);
-      const brim = new THREE.CylinderGeometry(0.12, 0.12, 0.018, 9, 1, false, -Math.PI * 0.45, Math.PI * 0.9);
-      brim.scale(0.95, 1, 1.15);
-      brim.translate(0, 0.228, 0.055);
-      return mergeSimpleGeometries([crown, brim]);
-    })();
-
-    // Upper arm pivoted at shoulder (0, 0, 0) extending down -0.26
-    const upperArmGeo = (() => {
-      const sh = new THREE.SphereGeometry(0.055, 7, 6);
-      const sleeve = new THREE.CylinderGeometry(0.052, 0.044, 0.26, 7);
-      sleeve.translate(0, -0.13, 0);
-      return mergeSimpleGeometries([sh, sleeve]);
-    })();
-
-    // Forearm + hand pivoted at elbow (0, 0, 0) extending down -0.27
-    const forearmGeo = (() => {
-      const arm = new THREE.CylinderGeometry(0.04, 0.032, 0.22, 7);
-      arm.translate(0, -0.11, 0);
-      const hand = new THREE.BoxGeometry(0.046, 0.065, 0.06);
-      hand.translate(0, -0.245, 0.006);
-      return mergeSimpleGeometries([arm, hand]);
-    })();
-
-    // Thigh pivoted at hip (0, 0, 0) extending down -0.42
-    const thighGeo = (() => {
-      const th = new THREE.CylinderGeometry(0.072, 0.056, 0.42, 7);
-      th.translate(0, -0.21, 0);
-      return th;
-    })();
-
-    // Calf pivoted at knee (0, 0, 0) extending down -0.39
-    const calfGeo = (() => {
-      const cf = new THREE.CylinderGeometry(0.054, 0.04, 0.39, 7);
-      cf.translate(0, -0.195, 0);
-      return cf;
-    })();
-
-    // Shoe in knee space at bottom (-0.422)
-    const shoeGeo = (() => {
-      const sole = new THREE.BoxGeometry(0.092, 0.072, 0.21);
-      sole.translate(0, -0.424, 0.042);
-      return sole;
-    })();
-
-    // Optional handbag / satchel carried at hip
-    const bagGeo = (() => {
-      const body = new THREE.BoxGeometry(0.09, 0.22, 0.24);
-      body.translate(0, -0.06, 0);
-      return body;
-    })();
-
-    // Distant LOD single-mesh silhouette (1 draw call for mid-range NPCs)
-    const lodFarGeo = (() => {
-      const legs = new THREE.CylinderGeometry(0.11, 0.09, 0.86, 6);
-      legs.scale(1.1, 1, 0.72);
-      legs.translate(0, 0.43, 0);
-      const body = new THREE.CylinderGeometry(0.17, 0.13, 0.56, 6);
-      body.scale(1.12, 1, 0.68);
-      body.translate(0, 1.14, 0);
-      const head = new THREE.SphereGeometry(0.105, 6, 5);
-      head.translate(0, 1.56, 0);
-      return mergeSimpleGeometries([legs, body, head]);
-    })();
-
-    const makeMat = (roughness: number, metalness = 0.02) =>
-      new THREE.MeshStandardMaterial({
-        color: '#ffffff',
-        roughness,
-        metalness,
-      });
-
-    const createInst = (geo: THREE.BufferGeometry, mat: THREE.Material, castShadow: boolean) => {
-      const inst = new THREE.InstancedMesh(geo, mat, this.maxNpcs);
-      inst.frustumCulled = false;
-      inst.castShadow = castShadow && !this.isSoftwareGl;
-      inst.receiveShadow = !this.isSoftwareGl;
-      inst.count = 0;
-      // Initialize instanceColor buffer upfront
-      for (let i = 0; i < this.maxNpcs; i++) {
-        inst.setColorAt(i, _matColorTmp);
+    let hairStyle: 0 | 1 | 2 | 3 | 4 | 5 | 6 = 0;
+    if (isPiazzaElder) {
+      if (gender === 'male') {
+        const r = rng();
+        hairStyle = r < 0.38 ? 6 : r < 0.72 ? 2 : 0; // coppola, receding, or short neat
+      } else {
+        hairStyle = rng() < 0.6 ? 5 : 4; // bun or short bob
       }
-      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-      this.allInstancedMeshes.push(inst);
-      this.scene.add(inst);
-      return inst;
+    } else if (gender === 'male') {
+      if (ageGroup === 'elder') {
+        const r = rng();
+        hairStyle = r < 0.34 ? 6 : r < 0.7 ? 2 : 0;
+      } else {
+        const r = rng();
+        hairStyle = r < 0.55 ? 0 : r < 0.88 ? 1 : 6;
+      }
+    } else {
+      if (ageGroup === 'elder') {
+        hairStyle = rng() < 0.55 ? 5 : 4;
+      } else {
+        const r = rng();
+        hairStyle = r < 0.45 ? 3 : r < 0.75 ? 4 : r < 0.92 ? 5 : 1;
+      }
+    }
+
+    let facialHair: 0 | 1 | 2 | 3 = 0;
+    if (gender === 'male') {
+      const r = rng();
+      if (ageGroup === 'elder') {
+        facialHair = r < 0.42 ? 0 : r < 0.72 ? 2 : r < 0.9 ? 1 : 3; // frequent Sicilian mustache/beard
+      } else if (ageGroup === 'adult') {
+        facialHair = r < 0.52 ? 0 : r < 0.72 ? 1 : r < 0.88 ? 3 : 2;
+      } else {
+        facialHair = r < 0.78 ? 0 : r < 0.9 ? 3 : 1;
+      }
+    }
+
+    const hairPal = ageGroup === 'elder' ? HAIR_ELDER : HAIR_YOUNG_ADULT;
+    const hairColorHex =
+      hairStyle === 6
+        ? HAT_COLORS[Math.floor(rng() * HAT_COLORS.length)]
+        : hairPal[Math.floor(rng() * hairPal.length)];
+
+    const topPal = isPiazzaElder
+      ? TOP_ELDER
+      : outfitStyle === 'sporty'
+      ? TOP_SPORTY
+      : outfitStyle === 'elegant'
+      ? TOP_ELEGANT
+      : TOP_CASUAL;
+    const botPal = isPiazzaElder
+      ? BOTTOM_ELDER
+      : outfitStyle === 'sporty'
+      ? BOTTOM_SPORTY
+      : outfitStyle === 'elegant'
+      ? BOTTOM_ELEGANT
+      : BOTTOM_CASUAL;
+
+    const longSleeves =
+      ageGroup === 'elder' || outfitStyle === 'elegant' || rng() < 0.45;
+    const useSkirt =
+      gender === 'female' &&
+      outfitStyle !== 'sporty' &&
+      rng() < (ageGroup === 'elder' ? 0.52 : 0.34);
+
+    const hasCane =
+      isPiazzaElder ? rng() < 0.4 : ageGroup === 'elder' && rng() < 0.25;
+    const hasBag =
+      !hasCane && (gender === 'female' ? rng() < 0.44 : rng() < 0.14);
+
+    return {
+      gender,
+      ageGroup,
+      outfitStyle,
+      heightScale,
+      widthScale,
+      depthScale,
+      faceScaleX,
+      faceScaleY,
+      faceScaleZ,
+      headShape,
+      noseShape,
+      hairStyle,
+      facialHair,
+      longSleeves,
+      useSkirt,
+      hasBag,
+      hasCane,
+      hunch: ageGroup === 'elder' ? 0.11 + rng() * 0.06 : 0.02 + rng() * 0.03,
+      skinColor: new THREE.Color(SKIN_TONES[Math.floor(rng() * SKIN_TONES.length)]),
+      lipColor: new THREE.Color(LIP_TONES[Math.floor(rng() * LIP_TONES.length)]),
+      irisColor: new THREE.Color(IRIS_TONES[Math.floor(rng() * IRIS_TONES.length)]),
+      hairColor: new THREE.Color(hairColorHex),
+      topColor: new THREE.Color(topPal[Math.floor(rng() * topPal.length)]),
+      bottomColor: new THREE.Color(botPal[Math.floor(rng() * botPal.length)]),
+      shoeColor: new THREE.Color(SHOE_COLORS[Math.floor(rng() * SHOE_COLORS.length)]),
+      bagColor: new THREE.Color(BAG_COLORS[Math.floor(rng() * BAG_COLORS.length)]),
+      caneColor: new THREE.Color(CANE_COLORS[Math.floor(rng() * CANE_COLORS.length)]),
     };
-
-    const _matColorTmp = new THREE.Color('#ffffff');
-
-    this.torsoInst = createInst(torsoGeo, makeMat(0.82), true);
-    this.pelvisInst = createInst(pelvisGeo, makeMat(0.86), true);
-    this.skirtInst = createInst(skirtGeo, makeMat(0.84), true);
-    this.headInst = createInst(headGeo, makeMat(0.72), true);
-    this.hairShortInst = createInst(hairShortGeo, makeMat(0.88), true);
-    this.hairLongInst = createInst(hairLongGeo, makeMat(0.86), true);
-    this.hatInst = createInst(hatGeo, makeMat(0.82), true);
-    this.upperArmLInst = createInst(upperArmGeo, makeMat(0.82), true);
-    this.upperArmRInst = createInst(upperArmGeo, makeMat(0.82), true);
-    this.forearmLInst = createInst(forearmGeo, makeMat(0.72), false);
-    this.forearmRInst = createInst(forearmGeo, makeMat(0.72), false);
-    this.thighLInst = createInst(thighGeo, makeMat(0.86), true);
-    this.thighRInst = createInst(thighGeo, makeMat(0.86), true);
-    this.calfLInst = createInst(calfGeo, makeMat(0.86), true);
-    this.calfRInst = createInst(calfGeo, makeMat(0.86), true);
-    this.shoeLInst = createInst(shoeGeo, makeMat(0.55, 0.08), false);
-    this.shoeRInst = createInst(shoeGeo, makeMat(0.55, 0.08), false);
-    this.bagInst = createInst(bagGeo, makeMat(0.5, 0.1), false);
-    this.lodFarInst = createInst(lodFarGeo, makeMat(0.85), false);
-
-    // Contact shadow plane under each near NPC
-    const shadowTex = createContactShadowTexture();
-    this.createdTextures.push(shadowTex);
-    const shadowGeo = new THREE.PlaneGeometry(0.72, 0.72);
-    shadowGeo.rotateX(-Math.PI / 2);
-    const shadowMat = new THREE.MeshBasicMaterial({
-      map: shadowTex,
-      transparent: true,
-      depthWrite: false,
-      opacity: 0.65,
-      polygonOffset: true,
-      polygonOffsetFactor: -6,
-      polygonOffsetUnits: -6,
-    });
-    this.shadowInst = new THREE.InstancedMesh(shadowGeo, shadowMat, this.maxNpcs);
-    this.shadowInst.frustumCulled = false;
-    this.shadowInst.count = 0;
-    this.allInstancedMeshes.push(this.shadowInst);
-    this.scene.add(this.shadowInst);
   }
 
-  private spawnAgents() {
-    if (this.nodes.length < 2) return;
-    const rng = seededRandom(202604);
+  private findSafeGroupAnchor(
+    idealX: number,
+    idealZ: number,
+    existing: Array<{ x: number; z: number }>,
+    piazzaPoly: LocalPoint[] | null
+  ): { x: number; z: number } {
+    const pg = this.osm.piazzaGaribaldiCenter;
+    for (let ring = 0; ring <= 14; ring += 2) {
+      const steps = ring === 0 ? 1 : 12;
+      for (let s = 0; s < steps; s++) {
+        const ang = (s / steps) * Math.PI * 2;
+        const cx = idealX + Math.cos(ang) * ring;
+        const cz = idealZ + Math.sin(ang) * ring;
 
-    // Build weighted pool of starting nodes: higher density in town center, Corso, Villa, Chiesa Madre, Crocifisso
+        if (piazzaPoly && piazzaPoly.length >= 3 && ring <= 8) {
+          if (!pointInPolygon(cx, cz, piazzaPoly) && Math.hypot(cx - this.osm.sagratoChiesaMadreCenter.x, cz - this.osm.sagratoChiesaMadreCenter.z) > 14) {
+            continue;
+          }
+        }
+        if (Math.hypot(cx - pg.x, cz - pg.z) > 34) continue;
+        if (this.resolveBuildingPush(cx, cz, 2.3).hit) continue;
+        if (this.isOnCarRoad(cx, cz, 1.9)) continue;
+        if (existing.some((e) => Math.hypot(e.x - cx, e.z - cz) < 11.5)) continue;
+        return { x: cx, z: cz };
+      }
+    }
+    const pushed = this.resolveBuildingPush(idealX, idealZ, 2.2);
+    return { x: pushed.x, z: pushed.z };
+  }
+
+  private spawnAllNpcs() {
+    const rng = seededRandom(20261205);
+
+    // 1. Place 3 distinct groups of 5 elderly NPCs on Sagrato Chiesa Madre / Piazza Garibaldi reale
+    const sg = this.osm.sagratoChiesaMadreCenter;
+    const pg = this.osm.piazzaGaribaldiCenter;
+    const poly = this.osm.piazzaGaribaldiPolygon;
+
+    const idealAnchors: Array<[number, number]> = [
+      [sg.x + 1.0, sg.z - 2.0], // Group 0: Sagrato Chiesa Madre (open parvis between Basilica & Piazza)
+      [pg.x + 8.0, pg.z + 10.0], // Group 1: South-east Piazza Garibaldi promenade
+      [pg.x + 7.0, pg.z - 8.5], // Group 2: North-east Piazza Garibaldi promenade
+    ];
+
+    const chosenAnchors: Array<{ x: number; z: number }> = [];
+    for (const [ix, iz] of idealAnchors) {
+      const safe = this.findSafeGroupAnchor(ix, iz, chosenAnchors, poly);
+      chosenAnchors.push(safe);
+    }
+
+    // Exactly 15 piazza elders: 12 men + 3 women ("prevalentemente uomini anziani")
+    const elderGenders: NpcGender[] = [
+      'male', 'male', 'male', 'male', 'female', // Group 0
+      'male', 'male', 'male', 'male', 'female', // Group 1
+      'male', 'male', 'male', 'male', 'female', // Group 2
+    ];
+
+    for (let g = 0; g < 3; g++) {
+      const anchor = chosenAnchors[g];
+      const memberIds: number[] = [];
+      const circleR = 1.78 + rng() * 0.25;
+
+      for (let slot = 0; slot < 5; slot++) {
+        const id = this.agents.length;
+        memberIds.push(id);
+
+        const baseAng = (slot / 5) * Math.PI * 2 + (rng() - 0.5) * 0.24 + g * 0.4;
+        const r = circleR + (rng() - 0.5) * 0.22;
+        let sx = anchor.x + Math.cos(baseAng) * r;
+        let sz = anchor.z + Math.sin(baseAng) * r;
+        const pushed = this.resolveBuildingPush(sx, sz, 0.85);
+        sx = pushed.x;
+        sz = pushed.z;
+        const sy = this.terrain.getHeight(sx, sz) + 0.34;
+        const homeYaw = Math.atan2(anchor.x - sx, anchor.z - sz);
+
+        const gender = elderGenders[g * 5 + slot];
+        const appearance = this.createAppearance(rng, gender, 'elder', true);
+
+        this.agents.push({
+          id,
+          role: 'piazza_elder',
+          appearance,
+          pose: {
+            x: sx,
+            y: sy,
+            z: sz,
+            yaw: homeYaw,
+            walkBlend: 0,
+            gaitPhase: rng() * Math.PI * 2,
+            headYaw: 0,
+            headPitch: 0,
+            torsoLeanOffset: 0,
+            torsoTwistOffset: 0,
+            armGestureL: 0,
+            armGestureR: 0,
+            armOutL: 0,
+            armOutR: 0,
+            elbowBendExtraL: 0,
+            elbowBendExtraR: 0,
+            mouthOpen: 0,
+            smileAmount: 0.1,
+            browRaise: 0,
+            blink: 0,
+            caneTilt: 0.04,
+            isPausing: true,
+          },
+          seed: rng() * 200,
+          fromNode: 0,
+          toNode: 0,
+          edgeIndex: 0,
+          progress: 0,
+          edgeLength: 10,
+          lateralSide: 1,
+          lateralFrac: 0.8,
+          baseSpeed: 0.92 + rng() * 0.22,
+          strideFreq: 4.5 / appearance.heightScale,
+          currentSpeed: 1.0,
+          townState: 'pausing',
+          stateTimer: 10,
+          chatPartnerId: -1,
+          chatCooldown: 0,
+          targetX: sx,
+          targetZ: sz,
+          avoidOffsetX: 0,
+          avoidOffsetZ: 0,
+          elderGroupId: g as 0 | 1 | 2,
+          elderSlotIdx: slot,
+          homeX: sx,
+          homeZ: sz,
+          homeYaw,
+          elderState: 'in_group',
+          elderTimer: 0,
+          partnerId: -1,
+          meetX: sx,
+          meetZ: sz,
+          microOffsetX: 0,
+          microOffsetZ: 0,
+          microShiftTimer: 6 + rng() * 12,
+          nodTimer: 1.5 + rng() * 4.5,
+          nodStrength: 0,
+          gestureSeed: rng() * 50,
+          blinkTimer: 1.0 + rng() * 4.0,
+          blinkProgress: 0,
+          accumDt: 0,
+        });
+      }
+
+      this.elderGroups.push({
+        id: g as 0 | 1 | 2,
+        centerX: anchor.x,
+        centerZ: anchor.z,
+        memberIds,
+        activeSpeakerSlot: g % 5,
+        turnTimer: 2.5 + rng() * 4.5,
+        laughTimer: 0,
+      });
+    }
+
+    // 2. Remaining 185 Town NPCs -> exact total 100 men + 100 women = 200 NPCs
+    const menAlready = elderGenders.filter((g) => g === 'male').length; // 12
+    const remainingMen = TARGET_MEN - menAlready; // 88
+    const remainingTotal = TOTAL_NPCS - PIAZZA_ELDER_COUNT; // 185
+    const townGenders: NpcGender[] = [];
+    for (let i = 0; i < remainingTotal; i++) {
+      townGenders.push(i < remainingMen ? 'male' : 'female');
+    }
+    // Deterministic Fisher-Yates shuffle so genders mix naturally across neighborhoods
+    for (let i = townGenders.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      const tmp = townGenders[i];
+      townGenders[i] = townGenders[j];
+      townGenders[j] = tmp;
+    }
+
     const weightedNodes: number[] = [];
     for (const n of this.nodes) {
       if (n.edges.length === 0) continue;
-      const dist = Math.hypot(n.x, n.z);
-      const copies = n.isPlaza ? 6 : dist < 240 ? 4 : dist < 520 ? 2 : 1;
+      const dist = Math.hypot(n.x - pg.x, n.z - pg.z);
+      const copies = n.isPlaza ? 5 : dist < 240 ? 4 : dist < 520 ? 2 : 1;
       for (let c = 0; c < copies; c++) weightedNodes.push(n.id);
     }
-    if (weightedNodes.length === 0) return;
 
-    const spawnedPositions: Array<{ x: number; z: number }> = [];
+    const spawnedPositions: Array<{ x: number; z: number }> = this.agents.map((a) => ({
+      x: a.pose.x,
+      z: a.pose.z,
+    }));
 
-    for (let i = 0; i < this.maxNpcs; i++) {
-      // Pick well-distributed starting node avoiding clumping
-      let fromNode = weightedNodes[Math.floor(rng() * weightedNodes.length)];
-      for (let attempt = 0; attempt < 8; attempt++) {
-        const candidate = weightedNodes[Math.floor(rng() * weightedNodes.length)];
-        const cn = this.nodes[candidate];
-        const tooClose = spawnedPositions.some(
-          (sp) => (sp.x - cn.x) ** 2 + (sp.z - cn.z) ** 2 < 24
-        );
-        if (!tooClose) {
-          fromNode = candidate;
+    for (let k = 0; k < remainingTotal; k++) {
+      const id = this.agents.length;
+      const gender = townGenders[k];
+      const ageRoll = rng();
+      const ageGroup: NpcAgeGroup =
+        ageRoll < 0.34 ? 'young' : ageRoll < 0.8 ? 'adult' : 'elder';
+
+      const appearance = this.createAppearance(rng, gender, ageGroup, false);
+
+      let fromNode = weightedNodes.length
+        ? weightedNodes[Math.floor(rng() * weightedNodes.length)]
+        : 0;
+      for (let attempt = 0; attempt < 8 && weightedNodes.length > 0; attempt++) {
+        const cand = weightedNodes[Math.floor(rng() * weightedNodes.length)];
+        const cn = this.nodes[cand];
+        if (!spawnedPositions.some((sp) => (sp.x - cn.x) ** 2 + (sp.z - cn.z) ** 2 < 20)) {
+          fromNode = cand;
           break;
         }
       }
 
-      const fn = this.nodes[fromNode];
-      const edgeIdx = Math.floor(rng() * fn.edges.length);
+      const fn = this.nodes[fromNode] || { id: 0, x: pg.x, z: pg.z, edges: [], isPlaza: true };
+      const edgeIdx = fn.edges.length ? Math.floor(rng() * fn.edges.length) : 0;
       const edge = fn.edges[edgeIdx];
-      const tn = this.nodes[edge.to];
+      const tn = edge ? this.nodes[edge.to] : fn;
       const progress = rng();
       const lateralSide: -1 | 1 = rng() < 0.5 ? -1 : 1;
       const lateralFrac = 0.72 + rng() * 0.45;
 
-      const pt = this.computeWalkPoint(fn, tn, edge, progress, lateralSide, lateralFrac);
-      spawnedPositions.push({ x: pt.x, z: pt.z });
+      const pt = edge
+        ? this.computeWalkPoint(fn, tn, edge, progress, lateralSide, lateralFrac)
+        : { x: fn.x + (rng() - 0.5) * 8, z: fn.z + (rng() - 0.5) * 8 };
+      const safePt = this.resolveBuildingPush(pt.x, pt.z, 0.75);
+      spawnedPositions.push({ x: safePt.x, z: safePt.z });
 
-      const isElderly = rng() < 0.2;
-      const isFeminine = rng() < 0.48;
-      const buildRoll = rng();
-      const widthScale = buildRoll < 0.25 ? 0.88 : buildRoll < 0.75 ? 1.0 : 1.15;
-      const depthScale = buildRoll < 0.25 ? 0.88 : buildRoll < 0.75 ? 1.0 : 1.14;
-      const heightScale = isFeminine
-        ? 0.92 + rng() * 0.12
-        : 0.96 + rng() * 0.14;
+      const baseSpeed =
+        ageGroup === 'elder'
+          ? 0.92 + rng() * 0.24
+          : ageGroup === 'young'
+          ? 1.32 + rng() * 0.44
+          : 1.15 + rng() * 0.45;
 
-      const baseSpeed = isElderly ? 0.92 + rng() * 0.25 : 1.18 + rng() * 0.52;
-      const headgearRoll = rng();
-      const headgearKind: 0 | 1 | 2 =
-        isElderly && !isFeminine && headgearRoll < 0.55
-          ? 2
-          : headgearRoll < 0.16
-          ? 2
-          : isFeminine && rng() < 0.65
-          ? 1
-          : 0;
-
-      const hairColorHex = isElderly
-        ? HAIR_PALETTE[3 + Math.floor(rng() * 2)]
-        : HAIR_PALETTE[Math.floor(rng() * 4)];
-
-      const profile: NpcProfile = {
-        heightScale,
-        widthScale,
-        depthScale,
-        baseSpeed,
-        strideFreq: 4.55 / heightScale,
-        skinColor: new THREE.Color(SKIN_PALETTE[Math.floor(rng() * SKIN_PALETTE.length)]),
-        topColor: new THREE.Color(TOP_PALETTE[Math.floor(rng() * TOP_PALETTE.length)]),
-        bottomColor: new THREE.Color(BOTTOM_PALETTE[Math.floor(rng() * BOTTOM_PALETTE.length)]),
-        shoeColor: new THREE.Color(SHOE_PALETTE[Math.floor(rng() * SHOE_PALETTE.length)]),
-        hairColor: new THREE.Color(
-          headgearKind === 2
-            ? HAT_PALETTE[Math.floor(rng() * HAT_PALETTE.length)]
-            : hairColorHex
-        ),
-        headgearKind,
-        useSkirt: isFeminine && rng() < 0.38,
-        hasBag: rng() < 0.28,
-        bagColor: new THREE.Color(BAG_PALETTE[Math.floor(rng() * BAG_PALETTE.length)]),
-        hunch: isElderly ? 0.14 : 0.03 + rng() * 0.04,
-        seed: rng() * 100,
-      };
-
-      const startPaused = rng() < 0.16;
-      const yaw = Math.atan2(tn.x - fn.x, tn.z - fn.z);
-      const groundY = this.getWalkGroundY(pt.x, pt.z, edge, progress);
+      const startPaused = rng() < 0.14;
+      const yaw = edge ? Math.atan2(tn.x - fn.x, tn.z - fn.z) : rng() * Math.PI * 2;
+      const groundY = edge
+        ? this.getWalkGroundY(safePt.x, safePt.z, edge, progress)
+        : this.terrain.getHeight(safePt.x, safePt.z) + 0.3;
 
       this.agents.push({
-        id: i,
-        profile,
-        fromNode,
-        toNode: edge.to,
-        prevNode: fromNode,
+        id,
+        role: 'town',
+        appearance,
+        pose: {
+          x: safePt.x,
+          y: groundY,
+          z: safePt.z,
+          yaw,
+          walkBlend: startPaused ? 0 : 1,
+          gaitPhase: rng() * Math.PI * 2,
+          headYaw: 0,
+          headPitch: 0,
+          torsoLeanOffset: 0,
+          torsoTwistOffset: 0,
+          armGestureL: 0,
+          armGestureR: 0,
+          armOutL: 0,
+          armOutR: 0,
+          elbowBendExtraL: 0,
+          elbowBendExtraR: 0,
+          mouthOpen: 0,
+          smileAmount: 0.05,
+          browRaise: 0,
+          blink: 0,
+          caneTilt: 0.05,
+          isPausing: startPaused,
+        },
+        seed: rng() * 200,
+        fromNode: fn.id,
+        toNode: tn.id,
         edgeIndex: edgeIdx,
         progress,
-        edgeLength: edge.length,
+        edgeLength: edge ? edge.length : 10,
         lateralSide,
         lateralFrac,
-        x: pt.x,
-        y: groundY,
-        z: pt.z,
-        yaw,
-        targetX: pt.x,
-        targetZ: pt.z,
-        state: startPaused ? 'pausing' : 'walking',
-        stateTimer: startPaused ? 1.5 + rng() * 5.0 : 6 + rng() * 18,
-        walkBlend: startPaused ? 0 : 1,
-        gaitPhase: rng() * Math.PI * 2,
+        baseSpeed,
+        strideFreq: 4.55 / appearance.heightScale,
         currentSpeed: baseSpeed,
+        townState: startPaused ? 'pausing' : 'walking',
+        stateTimer: startPaused ? 1.5 + rng() * 5.0 : 6 + rng() * 18,
+        chatPartnerId: -1,
+        chatCooldown: rng() * 12,
+        targetX: safePt.x,
+        targetZ: safePt.z,
         avoidOffsetX: 0,
         avoidOffsetZ: 0,
-        farAccumDt: 0,
+        elderGroupId: -1,
+        elderSlotIdx: -1,
+        homeX: safePt.x,
+        homeZ: safePt.z,
+        homeYaw: yaw,
+        elderState: 'in_group',
+        elderTimer: 0,
+        partnerId: -1,
+        meetX: safePt.x,
+        meetZ: safePt.z,
+        microOffsetX: 0,
+        microOffsetZ: 0,
+        microShiftTimer: 10,
+        nodTimer: 2,
+        nodStrength: 0,
+        gestureSeed: rng() * 50,
+        blinkTimer: 1.0 + rng() * 4.0,
+        blinkProgress: 0,
+        accumDt: 0,
       });
     }
   }
@@ -995,7 +1181,6 @@ export class PedestrianSystem {
     const nx = -dz / len;
     const nz = dx / len;
 
-    // Taper sidewalk offset near intersections so corners round cleanly onto crosswalks
     const endDist = Math.min(progress * len, (1 - progress) * len);
     const cornerTaper = Math.min(1, endDist / 3.2);
 
@@ -1027,75 +1212,554 @@ export class PedestrianSystem {
     return base + 0.27;
   }
 
-  private advanceAgentOnGraph(agent: NpcAgent, dt: number, checkObstacles: boolean) {
-    if (agent.state === 'pausing') {
-      agent.stateTimer -= dt;
-      agent.walkBlend = THREE.MathUtils.damp(agent.walkBlend, 0, 7.5, dt);
-      if (agent.stateTimer <= 0) {
-        agent.state = 'walking';
-        agent.stateTimer = 7 + ((agent.id * 17 + Math.floor(agent.gaitPhase * 10)) % 19);
-        // Subtle chance to vary speed slightly when resuming
-        agent.currentSpeed = agent.profile.baseSpeed * (0.94 + ((agent.id * 13) % 13) * 0.01);
+  private updateBlink(a: NpcAgent, dt: number) {
+    if (a.blinkProgress > 0) {
+      a.blinkProgress += dt * 7.5;
+      if (a.blinkProgress >= 1) {
+        a.blinkProgress = 0;
+        a.pose.blink = 0;
+        a.blinkTimer = 2.6 + Math.abs(Math.sin(a.seed + a.pose.gaitPhase)) * 3.8;
+      } else {
+        a.pose.blink = Math.sin(a.blinkProgress * Math.PI);
+      }
+    } else {
+      a.blinkTimer -= dt;
+      if (a.blinkTimer <= 0) {
+        a.blinkProgress = 0.01;
+      }
+    }
+  }
+
+  private updateElderConversations(dt: number, elapsed: number) {
+    // 1. Trigger occasional inter-group interactions (wave across groups, pair chat, short stroll)
+    this.interGroupTimer -= dt;
+    if (this.interGroupTimer <= 0) {
+      this.interGroupTimer = 11.0 + Math.abs(Math.sin(elapsed * 0.7)) * 10.0;
+
+      const available = this.agents.filter(
+        (a) => a.role === 'piazza_elder' && a.elderState === 'in_group'
+      );
+      if (available.length >= 4) {
+        const pickIdx = Math.floor(Math.abs(Math.sin(elapsed * 3.7)) * available.length) % available.length;
+        const initiator = available[pickIdx];
+        const otherCandidates = available.filter(
+          (o) => o.elderGroupId !== initiator.elderGroupId
+        );
+
+        if (otherCandidates.length > 0) {
+          const roll = Math.abs(Math.cos(elapsed * 2.3));
+          const target = otherCandidates[Math.floor(roll * otherCandidates.length) % otherCandidates.length];
+
+          if (roll < 0.42) {
+            // Wave across groups
+            initiator.elderState = 'waving_peer';
+            initiator.elderTimer = 3.6;
+            initiator.partnerId = target.id;
+            target.elderState = 'waving_peer';
+            target.elderTimer = 3.6;
+            target.partnerId = initiator.id;
+          } else if (roll < 0.75) {
+            // Two elders from different groups step closer to talk privately
+            const mx = (initiator.homeX + target.homeX) * 0.5;
+            const mz = (initiator.homeZ + target.homeZ) * 0.5;
+            const safeM = this.resolveBuildingPush(mx, mz, 1.4);
+            if (!this.isOnCarRoad(safeM.x, safeM.z, 1.2)) {
+              const dx = target.homeX - initiator.homeX;
+              const dz = target.homeZ - initiator.homeZ;
+              const d = Math.hypot(dx, dz) || 1;
+              initiator.elderState = 'walking_to_pair';
+              initiator.partnerId = target.id;
+              initiator.meetX = safeM.x - (dx / d) * 0.65;
+              initiator.meetZ = safeM.z - (dz / d) * 0.65;
+              initiator.elderTimer = 14.0;
+
+              target.elderState = 'walking_to_pair';
+              target.partnerId = initiator.id;
+              target.meetX = safeM.x + (dx / d) * 0.65;
+              target.meetZ = safeM.z + (dz / d) * 0.65;
+              target.elderTimer = 14.0;
+            }
+          } else {
+            // One elder leaves temporarily for a short piazza stroll, then rejoins
+            const ang = Math.atan2(
+              this.osm.piazzaGaribaldiCenter.z - initiator.homeZ,
+              this.osm.piazzaGaribaldiCenter.x - initiator.homeX
+            );
+            const sx = initiator.homeX + Math.cos(ang + 0.5) * 9.5;
+            const sz = initiator.homeZ + Math.sin(ang + 0.5) * 9.5;
+            const safeS = this.resolveBuildingPush(sx, sz, 1.1);
+            if (!this.isOnCarRoad(safeS.x, safeS.z, 1.0)) {
+              initiator.elderState = 'short_stroll';
+              initiator.meetX = safeS.x;
+              initiator.meetZ = safeS.z;
+              initiator.elderTimer = 8.5;
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Advance each of the 3 group turn-taking directors
+    for (const grp of this.elderGroups) {
+      if (grp.laughTimer > 0) {
+        grp.laughTimer = Math.max(0, grp.laughTimer - dt);
+      }
+
+      grp.turnTimer -= dt;
+      if (grp.turnTimer <= 0) {
+        const r = Math.abs(Math.sin(elapsed * 1.9 + grp.id * 7.1));
+        if (grp.activeSpeakerSlot !== -1 && r < 0.24) {
+          // Natural brief pause in conversation
+          grp.activeSpeakerSlot = -1;
+          grp.turnTimer = 1.2 + r * 2.0;
+        } else {
+          // Pick next elder inside the group who is currently in_group
+          const inGroupSlots: number[] = [];
+          for (let s = 0; s < grp.memberIds.length; s++) {
+            const m = this.agents[grp.memberIds[s]];
+            if (m && m.elderState === 'in_group' && s !== grp.activeSpeakerSlot) {
+              inGroupSlots.push(s);
+            }
+          }
+          if (inGroupSlots.length > 0) {
+            grp.activeSpeakerSlot =
+              inGroupSlots[Math.floor(r * inGroupSlots.length) % inGroupSlots.length];
+            grp.turnTimer = 3.2 + ((elapsed * 13 + grp.id * 3) % 4.3);
+            if (r > 0.78) {
+              grp.laughTimer = 1.8 + (r - 0.78) * 5.0;
+            }
+          } else {
+            grp.activeSpeakerSlot = 0;
+            grp.turnTimer = 3.0;
+          }
+        }
+      }
+
+      // Update each member in the group
+      const speakerAgent =
+        grp.activeSpeakerSlot >= 0 ? this.agents[grp.memberIds[grp.activeSpeakerSlot]] : null;
+
+      for (let s = 0; s < grp.memberIds.length; s++) {
+        const a = this.agents[grp.memberIds[s]];
+        this.updateBlink(a, dt);
+
+        if (a.elderState === 'in_group') {
+          // Small occasional shifts inside the group spot
+          a.microShiftTimer -= dt;
+          if (a.microShiftTimer <= 0) {
+            a.microShiftTimer = 7.0 + Math.abs(Math.sin(elapsed + a.seed)) * 11.0;
+            a.microOffsetX = Math.sin(elapsed * 3.1 + a.seed) * 0.28;
+            a.microOffsetZ = Math.cos(elapsed * 2.7 + a.seed) * 0.28;
+          }
+
+          const destX = a.homeX + a.microOffsetX;
+          const destZ = a.homeZ + a.microOffsetZ;
+          const distToSpot = Math.hypot(destX - a.pose.x, destZ - a.pose.z);
+
+          if (distToSpot > 0.08) {
+            a.pose.walkBlend = THREE.MathUtils.damp(a.pose.walkBlend, 0.55, 6, dt);
+            const step = Math.min(distToSpot, 0.7 * dt);
+            a.pose.x += ((destX - a.pose.x) / distToSpot) * step;
+            a.pose.z += ((destZ - a.pose.z) / distToSpot) * step;
+            a.pose.gaitPhase += step * a.strideFreq;
+          } else {
+            a.pose.walkBlend = THREE.MathUtils.damp(a.pose.walkBlend, 0, 7, dt);
+          }
+
+          a.pose.y = THREE.MathUtils.damp(
+            a.pose.y,
+            this.terrain.getHeight(a.pose.x, a.pose.z) + 0.34,
+            12,
+            dt
+          );
+          a.pose.yaw = dampAngle(a.pose.yaw, a.homeYaw, 4.5, dt);
+
+          const isSpeaker = s === grp.activeSpeakerSlot;
+          const isLaughing = grp.laughTimer > 0;
+
+          if (isSpeaker) {
+            // Look slightly between group members while talking
+            const targetHeadYaw = Math.sin(elapsed * 0.85 + a.gestureSeed) * 0.35;
+            a.pose.headYaw = THREE.MathUtils.damp(a.pose.headYaw, targetHeadYaw, 5, dt);
+            a.pose.headPitch = THREE.MathUtils.damp(
+              a.pose.headPitch,
+              Math.sin(elapsed * 2.8 + a.seed) * 0.06,
+              6,
+              dt
+            );
+            // Multi-harmonic speech mouth animation
+            const talkWave = Math.abs(Math.sin(elapsed * 8.5 + a.seed) * Math.cos(elapsed * 3.9));
+            a.pose.mouthOpen = THREE.MathUtils.damp(a.pose.mouthOpen, 0.2 + talkWave * 0.78, 18, dt);
+            a.pose.smileAmount = THREE.MathUtils.damp(a.pose.smileAmount, isLaughing ? 0.85 : 0.25, 8, dt);
+            a.pose.browRaise = THREE.MathUtils.damp(
+              a.pose.browRaise,
+              0.25 + Math.sin(elapsed * 3.1 + a.seed) * 0.3,
+              7,
+              dt
+            );
+
+            // Expressive Italian hand gestures (keep cane hand steady if holding cane)
+            const gWave = Math.sin(elapsed * 3.6 + a.gestureSeed);
+            const gWave2 = Math.cos(elapsed * 2.9 + a.gestureSeed);
+            a.pose.armGestureL = THREE.MathUtils.damp(a.pose.armGestureL, -0.58 - gWave * 0.28, 7, dt);
+            a.pose.elbowBendExtraL = THREE.MathUtils.damp(a.pose.elbowBendExtraL, 0.75 + gWave * 0.25, 7, dt);
+            a.pose.armOutL = THREE.MathUtils.damp(a.pose.armOutL, 0.14 + Math.abs(gWave) * 0.14, 7, dt);
+
+            if (!a.appearance.hasCane) {
+              a.pose.armGestureR = THREE.MathUtils.damp(a.pose.armGestureR, -0.45 + gWave2 * 0.26, 7, dt);
+              a.pose.elbowBendExtraR = THREE.MathUtils.damp(a.pose.elbowBendExtraR, 0.65 - gWave2 * 0.22, 7, dt);
+              a.pose.armOutR = THREE.MathUtils.damp(a.pose.armOutR, 0.1 + Math.abs(gWave2) * 0.12, 7, dt);
+            } else {
+              a.pose.armGestureR = THREE.MathUtils.damp(a.pose.armGestureR, -0.18, 6, dt);
+              a.pose.elbowBendExtraR = THREE.MathUtils.damp(a.pose.elbowBendExtraR, 0.22, 6, dt);
+              a.pose.armOutR = THREE.MathUtils.damp(a.pose.armOutR, 0.06, 6, dt);
+            }
+            a.pose.torsoTwistOffset = THREE.MathUtils.damp(a.pose.torsoTwistOffset, gWave * 0.1, 5, dt);
+            a.pose.torsoLeanOffset = THREE.MathUtils.damp(a.pose.torsoLeanOffset, 0.04, 5, dt);
+          } else {
+            // Listening: turn head toward active speaker, nod occasionally, shift posture
+            if (speakerAgent && speakerAgent.id !== a.id) {
+              const worldAng = Math.atan2(
+                speakerAgent.pose.x - a.pose.x,
+                speakerAgent.pose.z - a.pose.z
+              );
+              const relYaw = THREE.MathUtils.clamp(normalizeAngle(worldAng - a.pose.yaw), -0.85, 0.85);
+              a.pose.headYaw = THREE.MathUtils.damp(a.pose.headYaw, relYaw, 5, dt);
+            } else {
+              a.pose.headYaw = THREE.MathUtils.damp(
+                a.pose.headYaw,
+                Math.sin(elapsed * 0.6 + a.seed) * 0.22,
+                4,
+                dt
+              );
+            }
+
+            a.nodTimer -= dt;
+            if (a.nodTimer <= 0) {
+              a.nodTimer = 2.4 + Math.abs(Math.sin(elapsed + a.seed)) * 4.5;
+              a.nodStrength = 0.7;
+            }
+            a.nodStrength = Math.max(0, a.nodStrength - dt * 1.4);
+            const nodPitch =
+              a.nodStrength > 0 ? Math.sin(a.nodStrength * Math.PI * 3) * 0.14 : 0;
+            const laughBob = isLaughing ? Math.sin(elapsed * 11 + a.seed) * 0.08 : 0;
+
+            a.pose.headPitch = THREE.MathUtils.damp(a.pose.headPitch, nodPitch + laughBob, 10, dt);
+            a.pose.mouthOpen = THREE.MathUtils.damp(
+              a.pose.mouthOpen,
+              isLaughing ? 0.25 + Math.abs(Math.sin(elapsed * 10 + a.seed)) * 0.35 : 0.02,
+              12,
+              dt
+            );
+            a.pose.smileAmount = THREE.MathUtils.damp(a.pose.smileAmount, isLaughing ? 0.9 : 0.2, 8, dt);
+            a.pose.browRaise = THREE.MathUtils.damp(a.pose.browRaise, isLaughing ? 0.45 : 0.05, 6, dt);
+
+            // Relaxed listening posture (some with arms lightly folded/behind back, some relaxed at sides)
+            const posturePhase = Math.sin(elapsed * 0.35 + a.seed);
+            const relaxedFold = posturePhase > 0.2 ? 0.45 : 0.08;
+            a.pose.armGestureL = THREE.MathUtils.damp(a.pose.armGestureL, -0.08, 4, dt);
+            a.pose.elbowBendExtraL = THREE.MathUtils.damp(a.pose.elbowBendExtraL, relaxedFold, 4, dt);
+            a.pose.armOutL = THREE.MathUtils.damp(a.pose.armOutL, 0.03, 4, dt);
+
+            a.pose.armGestureR = THREE.MathUtils.damp(
+              a.pose.armGestureR,
+              a.appearance.hasCane ? -0.18 : -0.06,
+              4,
+              dt
+            );
+            a.pose.elbowBendExtraR = THREE.MathUtils.damp(
+              a.pose.elbowBendExtraR,
+              a.appearance.hasCane ? 0.22 : relaxedFold * 0.8,
+              4,
+              dt
+            );
+            a.pose.armOutR = THREE.MathUtils.damp(a.pose.armOutR, 0.04, 4, dt);
+            a.pose.torsoTwistOffset = THREE.MathUtils.damp(
+              a.pose.torsoTwistOffset,
+              Math.sin(elapsed * 0.4 + a.seed) * 0.05,
+              4,
+              dt
+            );
+            a.pose.torsoLeanOffset = THREE.MathUtils.damp(
+              a.pose.torsoLeanOffset,
+              isLaughing ? 0.06 : 0,
+              6,
+              dt
+            );
+          }
+        } else if (a.elderState === 'waving_peer') {
+          a.elderTimer -= dt;
+          const partner = this.agents[a.partnerId];
+          if (partner) {
+            const ang = Math.atan2(partner.pose.x - a.pose.x, partner.pose.z - a.pose.z);
+            a.pose.yaw = dampAngle(a.pose.yaw, ang, 6, dt);
+          }
+          a.pose.walkBlend = THREE.MathUtils.damp(a.pose.walkBlend, 0, 8, dt);
+          a.pose.headYaw = THREE.MathUtils.damp(a.pose.headYaw, 0, 6, dt);
+          a.pose.smileAmount = THREE.MathUtils.damp(a.pose.smileAmount, 0.85, 8, dt);
+          a.pose.mouthOpen = THREE.MathUtils.damp(a.pose.mouthOpen, 0.25, 10, dt);
+          a.pose.browRaise = THREE.MathUtils.damp(a.pose.browRaise, 0.4, 8, dt);
+
+          // Wave with free hand (left if holding cane in right)
+          const waveSwing = Math.sin(elapsed * 9.0 + a.seed) * 0.22;
+          if (a.appearance.hasCane) {
+            a.pose.armGestureL = THREE.MathUtils.damp(a.pose.armGestureL, -1.65, 9, dt);
+            a.pose.elbowBendExtraL = THREE.MathUtils.damp(a.pose.elbowBendExtraL, 0.95, 9, dt);
+            a.pose.armOutL = THREE.MathUtils.damp(a.pose.armOutL, 0.35 + waveSwing, 12, dt);
+          } else {
+            a.pose.armGestureR = THREE.MathUtils.damp(a.pose.armGestureR, -1.7, 9, dt);
+            a.pose.elbowBendExtraR = THREE.MathUtils.damp(a.pose.elbowBendExtraR, 0.95, 9, dt);
+            a.pose.armOutR = THREE.MathUtils.damp(a.pose.armOutR, 0.35 + waveSwing, 12, dt);
+          }
+
+          if (a.elderTimer <= 0) {
+            a.elderState = 'in_group';
+            a.partnerId = -1;
+          }
+        } else if (
+          a.elderState === 'walking_to_pair' ||
+          a.elderState === 'walking_back' ||
+          a.elderState === 'short_stroll'
+        ) {
+          const destX = a.elderState === 'walking_back' ? a.homeX : a.meetX;
+          const destZ = a.elderState === 'walking_back' ? a.homeZ : a.meetZ;
+          const dx = destX - a.pose.x;
+          const dz = destZ - a.pose.z;
+          const dist = Math.hypot(dx, dz);
+
+          // Clear gesture offsets while walking
+          a.pose.armGestureL = THREE.MathUtils.damp(a.pose.armGestureL, 0, 7, dt);
+          a.pose.armGestureR = THREE.MathUtils.damp(a.pose.armGestureR, 0, 7, dt);
+          a.pose.armOutL = THREE.MathUtils.damp(a.pose.armOutL, 0, 7, dt);
+          a.pose.armOutR = THREE.MathUtils.damp(a.pose.armOutR, 0, 7, dt);
+          a.pose.elbowBendExtraL = THREE.MathUtils.damp(a.pose.elbowBendExtraL, 0, 7, dt);
+          a.pose.elbowBendExtraR = THREE.MathUtils.damp(a.pose.elbowBendExtraR, 0, 7, dt);
+          a.pose.mouthOpen = THREE.MathUtils.damp(a.pose.mouthOpen, 0, 8, dt);
+
+          if (dist > 0.35) {
+            a.pose.walkBlend = THREE.MathUtils.damp(a.pose.walkBlend, 1, 7, dt);
+            const speed = a.baseSpeed;
+            const step = Math.min(dist, speed * dt);
+            const nx = a.pose.x + (dx / dist) * step;
+            const nz = a.pose.z + (dz / dist) * step;
+            const pushed = this.resolveBuildingPush(nx, nz, 0.72);
+            a.pose.x = pushed.x;
+            a.pose.z = pushed.z;
+            a.pose.y = THREE.MathUtils.damp(
+              a.pose.y,
+              this.terrain.getHeight(a.pose.x, a.pose.z) + 0.34,
+              12,
+              dt
+            );
+            a.pose.yaw = dampAngle(a.pose.yaw, Math.atan2(dx, dz), 7, dt);
+            a.pose.gaitPhase += step * a.strideFreq;
+          } else {
+            if (a.elderState === 'walking_to_pair') {
+              a.elderState = 'pair_chatting';
+              a.elderTimer = 6.5 + Math.abs(Math.sin(a.seed)) * 3.5;
+            } else if (a.elderState === 'short_stroll') {
+              a.elderTimer -= dt;
+              a.pose.walkBlend = THREE.MathUtils.damp(a.pose.walkBlend, 0, 7, dt);
+              a.pose.headYaw = THREE.MathUtils.damp(
+                a.pose.headYaw,
+                Math.sin(elapsed * 0.8 + a.seed) * 0.45,
+                4,
+                dt
+              );
+              if (a.elderTimer <= 4.5) {
+                a.elderState = 'walking_back';
+              }
+            } else {
+              a.elderState = 'in_group';
+              a.partnerId = -1;
+            }
+          }
+        } else if (a.elderState === 'pair_chatting') {
+          a.elderTimer -= dt;
+          a.pose.walkBlend = THREE.MathUtils.damp(a.pose.walkBlend, 0, 8, dt);
+          const partner = this.agents[a.partnerId];
+          if (partner) {
+            const ang = Math.atan2(partner.pose.x - a.pose.x, partner.pose.z - a.pose.z);
+            a.pose.yaw = dampAngle(a.pose.yaw, ang, 7, dt);
+          }
+
+          // Alternate speaking between the pair every ~2.5s
+          const myTurn =
+            Math.floor(elapsed / 2.6) % 2 === (a.id < a.partnerId ? 0 : 1);
+          if (myTurn) {
+            const talkWave = Math.abs(Math.sin(elapsed * 8.2 + a.seed));
+            a.pose.mouthOpen = THREE.MathUtils.damp(a.pose.mouthOpen, 0.2 + talkWave * 0.75, 16, dt);
+            a.pose.armGestureL = THREE.MathUtils.damp(
+              a.pose.armGestureL,
+              -0.55 - Math.sin(elapsed * 3.5) * 0.25,
+              7,
+              dt
+            );
+            a.pose.elbowBendExtraL = THREE.MathUtils.damp(a.pose.elbowBendExtraL, 0.72, 7, dt);
+          } else {
+            a.pose.mouthOpen = THREE.MathUtils.damp(a.pose.mouthOpen, 0.04, 12, dt);
+            a.pose.headPitch = THREE.MathUtils.damp(
+              a.pose.headPitch,
+              Math.sin(elapsed * 2.5 + a.seed) * 0.08,
+              6,
+              dt
+            );
+            a.pose.armGestureL = THREE.MathUtils.damp(a.pose.armGestureL, -0.08, 5, dt);
+            a.pose.elbowBendExtraL = THREE.MathUtils.damp(a.pose.elbowBendExtraL, 0.15, 5, dt);
+          }
+
+          if (a.elderTimer <= 0) {
+            a.elderState = 'walking_back';
+          }
+        }
+      }
+    }
+  }
+
+  private advanceTownAgent(a: NpcAgent, dt: number, detailedSim: boolean) {
+    if (detailedSim) {
+      this.updateBlink(a, dt);
+    }
+
+    if (a.chatCooldown > 0) a.chatCooldown = Math.max(0, a.chatCooldown - dt);
+
+    if (a.townState === 'chatting') {
+      a.stateTimer -= dt;
+      a.pose.walkBlend = THREE.MathUtils.damp(a.pose.walkBlend, 0, 8, dt);
+      const partner = this.agents[a.chatPartnerId];
+      if (partner) {
+        const ang = Math.atan2(partner.pose.x - a.pose.x, partner.pose.z - a.pose.z);
+        a.pose.yaw = dampAngle(a.pose.yaw, ang, 7, dt);
+      }
+
+      if (detailedSim) {
+        const speaking = Math.floor(a.stateTimer / 2.2) % 2 === (a.id < a.chatPartnerId ? 0 : 1);
+        if (speaking) {
+          a.pose.mouthOpen = THREE.MathUtils.damp(
+            a.pose.mouthOpen,
+            0.2 + Math.abs(Math.sin(a.stateTimer * 9.0)) * 0.7,
+            16,
+            dt
+          );
+          a.pose.armGestureL = THREE.MathUtils.damp(
+            a.pose.armGestureL,
+            -0.45 - Math.sin(a.stateTimer * 3.8) * 0.22,
+            7,
+            dt
+          );
+          a.pose.elbowBendExtraL = THREE.MathUtils.damp(a.pose.elbowBendExtraL, 0.68, 7, dt);
+        } else {
+          a.pose.mouthOpen = THREE.MathUtils.damp(a.pose.mouthOpen, 0.04, 12, dt);
+          a.pose.headPitch = THREE.MathUtils.damp(
+            a.pose.headPitch,
+            Math.sin(a.stateTimer * 3.0) * 0.09,
+            6,
+            dt
+          );
+          a.pose.armGestureL = THREE.MathUtils.damp(a.pose.armGestureL, -0.06, 5, dt);
+          a.pose.elbowBendExtraL = THREE.MathUtils.damp(a.pose.elbowBendExtraL, 0.14, 5, dt);
+        }
+      }
+
+      if (a.stateTimer <= 0) {
+        a.townState = 'walking';
+        a.stateTimer = 8 + (a.id % 14);
+        a.chatPartnerId = -1;
+        a.chatCooldown = 20;
       }
       return;
     }
 
-    agent.stateTimer -= dt;
-    if (agent.stateTimer <= 0) {
-      // Pause briefly (more likely near plazas / Corso / intersections)
-      const node = this.nodes[agent.toNode];
-      const pauseChance = node?.isPlaza ? 0.65 : 0.4;
-      const roll = Math.abs(Math.sin(agent.gaitPhase * 3.17 + agent.id));
-      if (roll < pauseChance) {
-        agent.state = 'pausing';
-        agent.stateTimer = 2.2 + roll * 7.5;
-        return;
+    if (a.townState === 'pausing') {
+      a.stateTimer -= dt;
+      a.pose.walkBlend = THREE.MathUtils.damp(a.pose.walkBlend, 0, 7.5, dt);
+      if (detailedSim) {
+        a.pose.headYaw = THREE.MathUtils.damp(
+          a.pose.headYaw,
+          Math.sin(a.stateTimer * 0.9 + a.seed) * 0.26,
+          4,
+          dt
+        );
+        a.pose.mouthOpen = THREE.MathUtils.damp(a.pose.mouthOpen, 0, 8, dt);
+        a.pose.armGestureL = THREE.MathUtils.damp(a.pose.armGestureL, 0, 6, dt);
+        a.pose.elbowBendExtraL = THREE.MathUtils.damp(a.pose.elbowBendExtraL, 0.08, 6, dt);
       }
-      agent.stateTimer = 8 + roll * 14;
+      if (a.stateTimer <= 0) {
+        a.townState = 'walking';
+        a.stateTimer = 7 + ((a.id * 17 + Math.floor(a.pose.gaitPhase * 10)) % 19);
+        a.currentSpeed = a.baseSpeed * (0.94 + ((a.id * 13) % 13) * 0.01);
+      }
+      return;
     }
 
-    agent.walkBlend = THREE.MathUtils.damp(agent.walkBlend, 1, 8.0, dt);
+    // Walking state
+    if (detailedSim) {
+      a.pose.headYaw = THREE.MathUtils.damp(a.pose.headYaw, 0, 5, dt);
+      a.pose.headPitch = THREE.MathUtils.damp(a.pose.headPitch, 0, 5, dt);
+      a.pose.mouthOpen = THREE.MathUtils.damp(a.pose.mouthOpen, 0, 8, dt);
+      a.pose.armGestureL = THREE.MathUtils.damp(a.pose.armGestureL, 0, 6, dt);
+      a.pose.armGestureR = THREE.MathUtils.damp(a.pose.armGestureR, 0, 6, dt);
+      a.pose.armOutL = THREE.MathUtils.damp(a.pose.armOutL, 0, 6, dt);
+      a.pose.armOutR = THREE.MathUtils.damp(a.pose.armOutR, 0, 6, dt);
+      a.pose.elbowBendExtraL = THREE.MathUtils.damp(a.pose.elbowBendExtraL, 0, 6, dt);
+      a.pose.elbowBendExtraR = THREE.MathUtils.damp(a.pose.elbowBendExtraR, 0, 6, dt);
+      a.pose.torsoTwistOffset = THREE.MathUtils.damp(a.pose.torsoTwistOffset, 0, 6, dt);
+      a.pose.torsoLeanOffset = THREE.MathUtils.damp(a.pose.torsoLeanOffset, 0, 6, dt);
+    }
 
-    const fn = this.nodes[agent.fromNode];
-    const tn = this.nodes[agent.toNode];
-    const edge = fn.edges[agent.edgeIndex];
+    a.stateTimer -= dt;
+    if (a.stateTimer <= 0) {
+      const node = this.nodes[a.toNode];
+      const pauseChance = node?.isPlaza ? 0.62 : 0.36;
+      const roll = Math.abs(Math.sin(a.pose.gaitPhase * 3.17 + a.id));
+      if (roll < pauseChance) {
+        a.townState = 'pausing';
+        a.stateTimer = 2.0 + roll * 7.0;
+        return;
+      }
+      a.stateTimer = 8 + roll * 14;
+    }
+
+    a.pose.walkBlend = THREE.MathUtils.damp(a.pose.walkBlend, 1, 8.0, dt);
+
+    const fn = this.nodes[a.fromNode];
+    const tn = this.nodes[a.toNode];
+    if (!fn || !tn) return;
+    const edge = fn.edges[a.edgeIndex];
     if (!edge) return;
 
-    const stepDist = agent.currentSpeed * agent.walkBlend * dt;
-    agent.progress += stepDist / Math.max(1.0, agent.edgeLength);
-    agent.gaitPhase += stepDist * agent.profile.strideFreq;
+    const stepDist = a.currentSpeed * a.pose.walkBlend * dt;
+    a.progress += stepDist / Math.max(1.0, a.edgeLength);
+    a.pose.gaitPhase += stepDist * a.strideFreq;
 
-    // Reached intersection -> pick next outgoing road (avoid U-turns when other options exist)
-    if (agent.progress >= 1.0) {
-      const overshoot = (agent.progress - 1.0) * agent.edgeLength;
-      const currentNode = this.nodes[agent.toNode];
+    if (a.progress >= 1.0) {
+      const overshoot = (a.progress - 1.0) * a.edgeLength;
+      const currentNode = this.nodes[a.toNode];
       const edges = currentNode.edges;
       if (edges.length > 0) {
         let chosenIdx = -1;
         let lastValidIdx = 0;
         if (edges.length > 1) {
-          // Weighted random selection excluding immediate backtrack
           let totalW = 0;
           const prevDx = currentNode.x - fn.x;
           const prevDz = currentNode.z - fn.z;
           const prevLen = Math.hypot(prevDx, prevDz) || 1;
 
           for (let e = 0; e < edges.length; e++) {
-            if (edges[e].to === agent.fromNode) continue;
+            if (edges[e].to === a.fromNode) continue;
             lastValidIdx = e;
             const nextN = this.nodes[edges[e].to];
             const ndx = nextN.x - currentNode.x;
             const ndz = nextN.z - currentNode.z;
             const nLen = Math.hypot(ndx, ndz) || 1;
             const dot = (prevDx * ndx + prevDz * ndz) / (prevLen * nLen);
-            // Slight natural bias toward continuing straight or gentle turns at intersections
             const dirBonus = dot > 0.35 ? 1.45 : dot > -0.35 ? 1.0 : 0.55;
             totalW += edges[e].weight * dirBonus;
           }
 
-          let pick = ((Math.sin(agent.gaitPhase * 12.7 + agent.id * 5.3) + 1) * 0.5) * totalW;
+          let pick = ((Math.sin(a.pose.gaitPhase * 12.7 + a.id * 5.3) + 1) * 0.5) * totalW;
           for (let e = 0; e < edges.length; e++) {
-            if (edges[e].to === agent.fromNode) continue;
+            if (edges[e].to === a.fromNode) continue;
             const nextN = this.nodes[edges[e].to];
             const ndx = nextN.x - currentNode.x;
             const ndz = nextN.z - currentNode.z;
@@ -1114,82 +1778,65 @@ export class PedestrianSystem {
         }
 
         const nextEdge = edges[chosenIdx];
-        agent.prevNode = agent.fromNode;
-        agent.fromNode = currentNode.id;
-        agent.toNode = nextEdge.to;
-        agent.edgeIndex = chosenIdx;
-        agent.edgeLength = nextEdge.length;
-        agent.progress = Math.min(0.45, overshoot / Math.max(1.0, nextEdge.length));
+        a.fromNode = currentNode.id;
+        a.toNode = nextEdge.to;
+        a.edgeIndex = chosenIdx;
+        a.edgeLength = nextEdge.length;
+        a.progress = Math.min(0.45, overshoot / Math.max(1.0, nextEdge.length));
       } else {
-        // Dead-end turnaround
-        const tmp = agent.fromNode;
-        agent.fromNode = agent.toNode;
-        agent.toNode = tmp;
-        agent.progress = 0;
+        const tmp = a.fromNode;
+        a.fromNode = a.toNode;
+        a.toNode = tmp;
+        a.progress = 0;
       }
     }
 
-    const nFrom = this.nodes[agent.fromNode];
-    const nTo = this.nodes[agent.toNode];
-    const curEdge = nFrom.edges[agent.edgeIndex];
+    const nFrom = this.nodes[a.fromNode];
+    const nTo = this.nodes[a.toNode];
+    const curEdge = nFrom.edges[a.edgeIndex];
     if (!curEdge) return;
 
-    const pt = this.computeWalkPoint(
-      nFrom,
-      nTo,
-      curEdge,
-      agent.progress,
-      agent.lateralSide,
-      agent.lateralFrac
-    );
-    agent.targetX = pt.x;
-    agent.targetZ = pt.z;
+    const pt = this.computeWalkPoint(nFrom, nTo, curEdge, a.progress, a.lateralSide, a.lateralFrac);
+    a.targetX = pt.x;
+    a.targetZ = pt.z;
 
-    if (checkObstacles) {
-      // Combine road path following with dynamic NPC-to-NPC & building avoidance
-      const desiredX = agent.targetX + agent.avoidOffsetX;
-      const desiredZ = agent.targetZ + agent.avoidOffsetZ;
+    if (detailedSim) {
+      const desiredX = a.targetX + a.avoidOffsetX;
+      const desiredZ = a.targetZ + a.avoidOffsetZ;
       const pushed = this.resolveBuildingPush(desiredX, desiredZ, 0.72);
 
-      const moveDx = pushed.x - agent.x;
-      const moveDz = pushed.z - agent.z;
-      const moveDist = Math.hypot(moveDx, moveDz);
-      if (moveDist > 0.002) {
-        const desiredYaw = Math.atan2(moveDx, moveDz);
-        agent.yaw = dampAngle(agent.yaw, desiredYaw, 9.0, dt);
+      const moveDx = pushed.x - a.pose.x;
+      const moveDz = pushed.z - a.pose.z;
+      if (Math.hypot(moveDx, moveDz) > 0.002) {
+        a.pose.yaw = dampAngle(a.pose.yaw, Math.atan2(moveDx, moveDz), 9.0, dt);
       }
 
-      // Smoothly converge position to avoid abrupt pops around obstacles
-      agent.x = THREE.MathUtils.damp(agent.x, pushed.x, 10, dt);
-      agent.z = THREE.MathUtils.damp(agent.z, pushed.z, 10, dt);
-
-      // Decay temporary pedestrian-avoidance offset
-      agent.avoidOffsetX = THREE.MathUtils.damp(agent.avoidOffsetX, 0, 4.5, dt);
-      agent.avoidOffsetZ = THREE.MathUtils.damp(agent.avoidOffsetZ, 0, 4.5, dt);
+      a.pose.x = THREE.MathUtils.damp(a.pose.x, pushed.x, 10, dt);
+      a.pose.z = THREE.MathUtils.damp(a.pose.z, pushed.z, 10, dt);
+      a.avoidOffsetX = THREE.MathUtils.damp(a.avoidOffsetX, 0, 4.5, dt);
+      a.avoidOffsetZ = THREE.MathUtils.damp(a.avoidOffsetZ, 0, 4.5, dt);
     } else {
-      const moveDx = agent.targetX - agent.x;
-      const moveDz = agent.targetZ - agent.z;
+      const moveDx = a.targetX - a.pose.x;
+      const moveDz = a.targetZ - a.pose.z;
       if (moveDx * moveDx + moveDz * moveDz > 0.001) {
-        agent.yaw = Math.atan2(moveDx, moveDz);
+        a.pose.yaw = Math.atan2(moveDx, moveDz);
       }
-      agent.x = agent.targetX;
-      agent.z = agent.targetZ;
+      a.pose.x = a.targetX;
+      a.pose.z = a.targetZ;
     }
 
-    const targetY = this.getWalkGroundY(agent.x, agent.z, curEdge, agent.progress);
-    agent.y = checkObstacles ? THREE.MathUtils.damp(agent.y, targetY, 14, dt) : targetY;
+    const targetY = this.getWalkGroundY(a.pose.x, a.pose.z, curEdge, a.progress);
+    a.pose.y = detailedSim ? THREE.MathUtils.damp(a.pose.y, targetY, 14, dt) : targetY;
   }
 
-  private applyPeerSeparation(nearAgents: NpcAgent[], dt: number) {
-    if (nearAgents.length < 2) return;
-
-    // Clear buckets
+  private applyPeerSeparationAndSocial(nearTown: NpcAgent[], dt: number, elapsed: number) {
+    if (nearTown.length < 2) return;
     for (const bucket of this.npcGrid.values()) bucket.length = 0;
 
     const sepCell = 3;
-    for (const a of nearAgents) {
-      const gx = Math.floor(a.x / sepCell);
-      const gz = Math.floor(a.z / sepCell);
+    for (const a of nearTown) {
+      const gx = Math.floor(a.pose.x / sepCell);
+      const gz = Math.floor(a.pose.z / sepCell);
       const key = ((gx + 512) << 11) | (gz + 512);
       let b = this.npcGrid.get(key);
       if (!b) {
@@ -1199,23 +1846,43 @@ export class PedestrianSystem {
       b.push(a);
     }
 
-    const minDist = 0.92;
+    const minDist = 0.94;
     const minDistSq = minDist * minDist;
 
-    for (const a of nearAgents) {
-      if (a.state === 'pausing') continue;
-      const gx = Math.floor(a.x / sepCell);
-      const gz = Math.floor(a.z / sepCell);
+    for (const a of nearTown) {
+      if (a.townState !== 'walking') continue;
+      const gx = Math.floor(a.pose.x / sepCell);
+      const gz = Math.floor(a.pose.z / sepCell);
       for (let ox = -1; ox <= 1; ox++) {
         for (let oz = -1; oz <= 1; oz++) {
-          const key = ((gx + ox + 512) << 11) | (gz + oz + 512);
-          const bucket = this.npcGrid.get(key);
+          const bucket = this.npcGrid.get(((gx + ox + 512) << 11) | (gz + oz + 512));
           if (!bucket) continue;
           for (const b of bucket) {
             if (b.id === a.id) continue;
-            const dx = a.x - b.x;
-            const dz = a.z - b.z;
+            const dx = a.pose.x - b.pose.x;
+            const dz = a.pose.z - b.pose.z;
             const dSq = dx * dx + dz * dz;
+
+            // Occasional brief street chat between two roaming pedestrians passing each other
+            if (
+              a.id < b.id &&
+              b.townState === 'walking' &&
+              a.chatCooldown <= 0 &&
+              b.chatCooldown <= 0 &&
+              dSq > 0.8 &&
+              dSq < 5.2 &&
+              Math.abs(Math.sin(elapsed * 7.3 + a.id)) > 0.92
+            ) {
+              const dur = 4.2 + (a.id % 3);
+              a.townState = 'chatting';
+              b.townState = 'chatting';
+              a.stateTimer = dur;
+              b.stateTimer = dur;
+              a.chatPartnerId = b.id;
+              b.chatPartnerId = a.id;
+              break;
+            }
+
             if (dSq > 0.0001 && dSq < minDistSq) {
               const d = Math.sqrt(dSq);
               const strength = ((minDist - d) / minDist) * 2.2 * dt;
@@ -1228,302 +1895,157 @@ export class PedestrianSystem {
     }
   }
 
-  public update(delta: number, elapsed: number, cameraPos: THREE.Vector3) {
+  public update(delta: number, elapsed: number, camera: THREE.Camera) {
     if (this.agents.length === 0) return;
     const dt = Math.min(delta, 0.1);
 
-    // Determine LOD thresholds based on camera height (when flying high, expand LOD range slightly)
-    const camGround = this.terrain.getHeight(cameraPos.x, cameraPos.z);
-    const camAlt = Math.max(0, cameraPos.y - camGround);
-    const nearDist = camAlt > 90 ? 115 : 140;
-    const farDist = camAlt > 140 ? 440 : 340;
-    const nearDistSq = nearDist * nearDist;
-    const farDistSq = farDist * farDist;
+    // Update camera frustum for true frustum culling
+    camera.updateMatrixWorld();
+    _projScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    _frustum.setFromProjectionMatrix(_projScreenMat);
 
-    const nearAgents: NpcAgent[] = [];
-    const midAgents: NpcAgent[] = [];
+    const camPos = camera.position;
+    const camGround = this.terrain.getHeight(camPos.x, camPos.z);
+    const camAlt = Math.max(0, camPos.y - camGround);
 
-    // Split far-background simulation across 6 staggered batches so distant NPCs keep living seamlessly
+    const lod0Dist = camAlt > 85 ? 45 : 62;
+    const lod1Dist = camAlt > 110 ? 125 : 155;
+    const lod2Dist = camAlt > 160 ? 460 : 380;
+    const lod0DistSq = lod0Dist * lod0Dist;
+    const lod1DistSq = lod1Dist * lod1Dist;
+    const lod2DistSq = lod2Dist * lod2Dist;
+
+    // Update piazza elder conversations when near Piazza Garibaldi/Chiesa Madre (or periodically when far)
+    const pg = this.osm.piazzaGaribaldiCenter;
+    const distToPiazzaSq = (camPos.x - pg.x) ** 2 + (camPos.z - pg.z) ** 2;
+    if (distToPiazzaSq < lod1DistSq || this.farBatchOffset === 0) {
+      const groupDt = distToPiazzaSq < lod1DistSq ? dt : Math.min(dt * 6, 0.45);
+      this.updateElderConversations(groupDt, elapsed);
+    }
+
+    const lod0List: NpcAgent[] = [];
+    const lod1List: NpcAgent[] = [];
+    const lod2List: NpcAgent[] = [];
+    const nearTownForSocial: NpcAgent[] = [];
+
+    const midSlice = this.midBatchOffset;
     const farSlice = this.farBatchOffset;
+    this.midBatchOffset = (this.midBatchOffset + 1) % 2;
     this.farBatchOffset = (this.farBatchOffset + 1) % 6;
+
+    let culledCount = 0;
+
+    this.rig.beginFrame();
 
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i];
-      const dx = a.x - cameraPos.x;
-      const dz = a.z - cameraPos.z;
+      const dx = a.pose.x - camPos.x;
+      const dz = a.pose.z - camPos.z;
       const dSq = dx * dx + dz * dz;
 
-      if (dSq <= nearDistSq) {
-        a.farAccumDt = 0;
-        nearAgents.push(a);
-      } else if (dSq <= farDistSq) {
-        a.farAccumDt = 0;
-        midAgents.push(a);
-      } else {
-        a.farAccumDt += dt;
-        if (i % 6 === farSlice) {
-          this.advanceAgentOnGraph(a, Math.min(a.farAccumDt, 0.5), false);
-          a.farAccumDt = 0;
+      // Always simulate near agents; throttle mid/far town agents
+      if (a.role === 'town') {
+        if (dSq <= lod1DistSq) {
+          a.accumDt = 0;
+          this.advanceTownAgent(a, dt, dSq <= lod0DistSq);
+          if (dSq <= lod0DistSq) nearTownForSocial.push(a);
+        } else if (dSq <= lod2DistSq) {
+          a.accumDt += dt;
+          if (i % 2 === midSlice) {
+            this.advanceTownAgent(a, Math.min(a.accumDt, 0.25), false);
+            a.accumDt = 0;
+          }
+        } else {
+          a.accumDt += dt;
+          if (i % 6 === farSlice) {
+            this.advanceTownAgent(a, Math.min(a.accumDt, 0.5), false);
+            a.accumDt = 0;
+          }
         }
       }
-    }
 
-    // Update & separate near NPCs at full rate
-    this.applyPeerSeparation(nearAgents, dt);
-    for (let i = 0; i < nearAgents.length; i++) {
-      this.advanceAgentOnGraph(nearAgents[i], dt, true);
-    }
+      if (dSq > lod2DistSq) {
+        culledCount++;
+        continue;
+      }
 
-    // Update mid-range LOD NPCs every frame (lightweight, no peer separation)
-    for (let i = 0; i < midAgents.length; i++) {
-      this.advanceAgentOnGraph(midAgents[i], dt, false);
-    }
+      // Frustum check (keep very close NPCs <= 4m always active so shadows never pop)
+      if (dSq > 16) {
+        _cullSphere.center.set(a.pose.x, a.pose.y + 0.9, a.pose.z);
+        _cullSphere.radius = 1.4;
+        if (!_frustum.intersectsSphere(_cullSphere)) {
+          culledCount++;
+          continue;
+        }
+      }
 
-    // Write articulated instance transforms ONLY for visible near NPCs
-    let pelvisCount = 0;
-    let skirtCount = 0;
-    let shortHairCount = 0;
-    let longHairCount = 0;
-    let hatCount = 0;
-    let bagCount = 0;
-
-    for (let i = 0; i < nearAgents.length; i++) {
-      const a = nearAgents[i];
-      const p = a.profile;
-      const wb = a.walkBlend;
-      const ph = a.gaitPhase;
-
-      // Natural inverted-pendulum gait kinematics (pelvis rises at mid-stance, dips at stride peak)
-      const absSin = Math.abs(Math.sin(ph));
-      const bobY = 0.015 - absSin * 0.058 * wb;
-      const hipRoll = Math.sin(ph) * 0.035 * wb;
-      const torsoTwist = -Math.sin(ph) * 0.08 * wb;
-      const torsoLean = p.hunch + 0.05 * wb;
-
-      // Legs (hip & knee articulation)
-      const thighSwingL = Math.sin(ph) * 0.52 * wb;
-      const thighSwingR = -Math.sin(ph) * 0.52 * wb;
-      // Right-hand rule: +X rotation swings -Y limb backward (-Z)
-      const kneeBendL = (Math.max(0, -Math.cos(ph)) * 0.68 + Math.max(0, Math.sin(ph)) * 0.14) * wb;
-      const kneeBendR = (Math.max(0, Math.cos(ph)) * 0.68 + Math.max(0, -Math.sin(ph)) * 0.14) * wb;
-
-      // Arms (counter-swing with elbow bend)
-      const armSwingL = -Math.sin(ph) * 0.44 * wb;
-      const armSwingR = Math.sin(ph) * 0.44 * wb;
-      // Right-hand rule: -X rotation swings -Y forearm forward (+Z)
-      const elbowBendL = -(0.14 + Math.max(0, Math.sin(ph)) * 0.28 * wb);
-      const elbowBendR = -(0.14 + Math.max(0, -Math.sin(ph)) * 0.28 * wb);
-
-      // Subtle idle breathing & occasional head glance
-      const idleBreath = Math.sin(elapsed * 1.75 + p.seed) * 0.012 * (1 - wb);
-      const headTurn = Math.sin(elapsed * 0.55 + p.seed * 1.7) * (0.14 - 0.09 * wb);
-      const headNod = Math.sin(ph * 2) * 0.025 * wb;
-
-      // Root world transform (grounded bottom-center pivot + body proportions)
-      _euler.set(0, a.yaw, 0, 'YXZ');
-      _quat.setFromEuler(_euler);
-      _vecPos.set(a.x, a.y + bobY, a.z);
-      _vecScale.set(p.widthScale, p.heightScale, p.depthScale);
-      _matRoot.compose(_vecPos, _quat, _vecScale);
-
-      // Contact shadow directly on ground
-      _vecPos.set(a.x, a.y + 0.02, a.z);
-      _quat.identity();
-      _vecScale.set(p.widthScale, 1, p.depthScale);
-      _mat4.compose(_vecPos, _quat, _vecScale);
-      this.shadowInst.setMatrixAt(i, _mat4);
-
-      // Pelvis / Skirt at hip height (y = 0.86)
-      _euler.set(0, 0, hipRoll, 'YXZ');
-      _quat.setFromEuler(_euler);
-      _vecPos.set(0, 0.86, 0);
-      _vecScale.set(1, 1, 1);
-      _matLocal.compose(_vecPos, _quat, _vecScale);
-      _mat4.multiplyMatrices(_matRoot, _matLocal);
-      if (p.useSkirt) {
-        this.skirtInst.setMatrixAt(skirtCount, _mat4);
-        this.skirtInst.setColorAt(skirtCount, p.bottomColor);
-        skirtCount++;
+      if (dSq <= lod0DistSq) {
+        lod0List.push(a);
+      } else if (dSq <= lod1DistSq) {
+        lod1List.push(a);
       } else {
-        this.pelvisInst.setMatrixAt(pelvisCount, _mat4);
-        this.pelvisInst.setColorAt(pelvisCount, p.bottomColor);
-        pelvisCount++;
-      }
-
-      // Torso (waist y = 0.94)
-      _euler.set(torsoLean, torsoTwist, -hipRoll * 0.6, 'YXZ');
-      _quat.setFromEuler(_euler);
-      _vecPos.set(0, 0.94 + idleBreath, 0);
-      _matLocal.compose(_vecPos, _quat, _vecScale);
-      _matTorso.multiplyMatrices(_matRoot, _matLocal);
-      this.torsoInst.setMatrixAt(i, _matTorso);
-      this.torsoInst.setColorAt(i, p.topColor);
-
-      // Head & Hair/Hat (neck base at y = 0.48 in torso space)
-      _euler.set(headNod - torsoLean * 0.4, headTurn, 0, 'YXZ');
-      _quat.setFromEuler(_euler);
-      _vecPos.set(0, 0.48, 0);
-      _matLocal.compose(_vecPos, _quat, _vecScale);
-      _matHead.multiplyMatrices(_matTorso, _matLocal);
-      this.headInst.setMatrixAt(i, _matHead);
-      this.headInst.setColorAt(i, p.skinColor);
-
-      if (p.headgearKind === 0) {
-        this.hairShortInst.setMatrixAt(shortHairCount, _matHead);
-        this.hairShortInst.setColorAt(shortHairCount, p.hairColor);
-        shortHairCount++;
-      } else if (p.headgearKind === 1) {
-        this.hairLongInst.setMatrixAt(longHairCount, _matHead);
-        this.hairLongInst.setColorAt(longHairCount, p.hairColor);
-        longHairCount++;
-      } else {
-        this.hatInst.setMatrixAt(hatCount, _matHead);
-        this.hatInst.setColorAt(hatCount, p.hairColor);
-        hatCount++;
-      }
-
-      // Left Leg (Hip +0.095 X, 0.86 Y)
-      _euler.set(thighSwingL, 0, 0, 'YXZ');
-      _quat.setFromEuler(_euler);
-      _vecPos.set(0.095, 0.86, 0);
-      _matLocal.compose(_vecPos, _quat, _vecScale);
-      _matHip.multiplyMatrices(_matRoot, _matLocal);
-      this.thighLInst.setMatrixAt(i, _matHip);
-      this.thighLInst.setColorAt(i, p.bottomColor);
-
-      _euler.set(kneeBendL, 0, 0, 'YXZ');
-      _quat.setFromEuler(_euler);
-      _vecPos.set(0, -0.415, 0);
-      _matLocal.compose(_vecPos, _quat, _vecScale);
-      _matKnee.multiplyMatrices(_matHip, _matLocal);
-      this.calfLInst.setMatrixAt(i, _matKnee);
-      this.calfLInst.setColorAt(i, p.useSkirt ? p.skinColor : p.bottomColor);
-      this.shoeLInst.setMatrixAt(i, _matKnee);
-      this.shoeLInst.setColorAt(i, p.shoeColor);
-
-      // Right Leg (Hip -0.095 X, 0.86 Y)
-      _euler.set(thighSwingR, 0, 0, 'YXZ');
-      _quat.setFromEuler(_euler);
-      _vecPos.set(-0.095, 0.86, 0);
-      _matLocal.compose(_vecPos, _quat, _vecScale);
-      _matHip.multiplyMatrices(_matRoot, _matLocal);
-      this.thighRInst.setMatrixAt(i, _matHip);
-      this.thighRInst.setColorAt(i, p.bottomColor);
-
-      _euler.set(kneeBendR, 0, 0, 'YXZ');
-      _quat.setFromEuler(_euler);
-      _vecPos.set(0, -0.415, 0);
-      _matLocal.compose(_vecPos, _quat, _vecScale);
-      _matKnee.multiplyMatrices(_matHip, _matLocal);
-      this.calfRInst.setMatrixAt(i, _matKnee);
-      this.calfRInst.setColorAt(i, p.useSkirt ? p.skinColor : p.bottomColor);
-      this.shoeRInst.setMatrixAt(i, _matKnee);
-      this.shoeRInst.setColorAt(i, p.shoeColor);
-
-      // Left Arm (Shoulder +0.21 X, 0.43 Y in torso space)
-      _euler.set(armSwingL, 0, 0.07, 'YXZ');
-      _quat.setFromEuler(_euler);
-      _vecPos.set(0.21, 0.43, 0);
-      _matLocal.compose(_vecPos, _quat, _vecScale);
-      _matShoulder.multiplyMatrices(_matTorso, _matLocal);
-      this.upperArmLInst.setMatrixAt(i, _matShoulder);
-      this.upperArmLInst.setColorAt(i, p.topColor);
-
-      _euler.set(elbowBendL, 0, 0, 'YXZ');
-      _quat.setFromEuler(_euler);
-      _vecPos.set(0, -0.25, 0);
-      _matLocal.compose(_vecPos, _quat, _vecScale);
-      _matElbow.multiplyMatrices(_matShoulder, _matLocal);
-      this.forearmLInst.setMatrixAt(i, _matElbow);
-      this.forearmLInst.setColorAt(i, p.skinColor);
-
-      // Right Arm (Shoulder -0.21 X, 0.43 Y in torso space)
-      _euler.set(armSwingR, 0, -0.07, 'YXZ');
-      _quat.setFromEuler(_euler);
-      _vecPos.set(-0.21, 0.43, 0);
-      _matLocal.compose(_vecPos, _quat, _vecScale);
-      _matShoulder.multiplyMatrices(_matTorso, _matLocal);
-      this.upperArmRInst.setMatrixAt(i, _matShoulder);
-      this.upperArmRInst.setColorAt(i, p.topColor);
-
-      _euler.set(elbowBendR, 0, 0, 'YXZ');
-      _quat.setFromEuler(_euler);
-      _vecPos.set(0, -0.25, 0);
-      _matLocal.compose(_vecPos, _quat, _vecScale);
-      _matElbow.multiplyMatrices(_matShoulder, _matLocal);
-      this.forearmRInst.setMatrixAt(i, _matElbow);
-      this.forearmRInst.setColorAt(i, p.skinColor);
-
-      if (p.hasBag) {
-        _euler.set(0, 0, 0);
-        _quat.setFromEuler(_euler);
-        _vecPos.set(0, -0.26, 0.02);
-        _matLocal.compose(_vecPos, _quat, _vecScale);
-        _mat4.multiplyMatrices(_matElbow, _matLocal);
-        this.bagInst.setMatrixAt(bagCount, _mat4);
-        this.bagInst.setColorAt(bagCount, p.bagColor);
-        bagCount++;
+        lod2List.push(a);
       }
     }
 
-    const nearCount = nearAgents.length;
-    this.torsoInst.count = nearCount;
-    this.headInst.count = nearCount;
-    this.upperArmLInst.count = nearCount;
-    this.upperArmRInst.count = nearCount;
-    this.forearmLInst.count = nearCount;
-    this.forearmRInst.count = nearCount;
-    this.thighLInst.count = nearCount;
-    this.thighRInst.count = nearCount;
-    this.calfLInst.count = nearCount;
-    this.calfRInst.count = nearCount;
-    this.shoeLInst.count = nearCount;
-    this.shoeRInst.count = nearCount;
-    this.shadowInst.count = nearCount;
-    this.pelvisInst.count = pelvisCount;
-    this.skirtInst.count = skirtCount;
-    this.hairShortInst.count = shortHairCount;
-    this.hairLongInst.count = longHairCount;
-    this.hatInst.count = hatCount;
-    this.bagInst.count = bagCount;
+    this.applyPeerSeparationAndSocial(nearTownForSocial, dt, elapsed);
 
-    // Mid-range LOD silhouettes
-    for (let i = 0; i < midAgents.length; i++) {
-      const a = midAgents[i];
-      const p = a.profile;
-      const bob = Math.abs(Math.sin(a.gaitPhase)) * 0.04 * a.walkBlend;
-      _euler.set(0, a.yaw, 0, 'YXZ');
-      _quat.setFromEuler(_euler);
-      _vecPos.set(a.x, a.y + bob, a.z);
-      _vecScale.set(p.widthScale, p.heightScale, p.depthScale);
-      _mat4.compose(_vecPos, _quat, _vecScale);
-      this.lodFarInst.setMatrixAt(i, _mat4);
-      this.lodFarInst.setColorAt(i, p.topColor);
+    for (let i = 0; i < lod0List.length; i++) {
+      const a = lod0List[i];
+      this.rig.pushArticulated(a.appearance, a.pose, elapsed, a.seed, true);
     }
-    this.lodFarInst.count = midAgents.length;
+    for (let i = 0; i < lod1List.length; i++) {
+      const a = lod1List[i];
+      this.rig.pushArticulated(a.appearance, a.pose, elapsed, a.seed, false);
+    }
+    for (let i = 0; i < lod2List.length; i++) {
+      const a = lod2List[i];
+      this.rig.pushFarSilhouette(a.appearance, a.pose);
+    }
 
-    // Flag GPU buffers only when counts > 0
-    for (const inst of this.allInstancedMeshes) {
-      if (inst.count > 0) {
-        inst.instanceMatrix.needsUpdate = true;
-        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    this.rig.commitFrame();
+
+    this.lastRigCounts = {
+      lod0: lod0List.length,
+      lod1: lod1List.length,
+      lod2: lod2List.length,
+      culled: culledCount,
+    };
+  }
+
+  public getStats(): PedestrianStats {
+    let men = 0;
+    let women = 0;
+    const elderGroups: [number, number, number] = [0, 0, 0];
+    for (const a of this.agents) {
+      if (a.appearance.gender === 'male') men++;
+      else women++;
+      if (a.role === 'piazza_elder' && a.elderGroupId !== -1) {
+        elderGroups[a.elderGroupId]++;
       }
     }
+    return {
+      total: this.agents.length,
+      men,
+      women,
+      eldersInPiazza: elderGroups[0] + elderGroups[1] + elderGroups[2],
+      elderGroups,
+      groupCenters: this.elderGroups.map((g) => ({ x: g.centerX, z: g.centerZ })),
+      piazzaChiesaMadreCenter: {
+        x: this.osm.sagratoChiesaMadreCenter.x,
+        z: this.osm.sagratoChiesaMadreCenter.z,
+      },
+      rigCounts: { ...this.lastRigCounts },
+    };
   }
 
   public dispose() {
-    for (const inst of this.allInstancedMeshes) {
-      this.scene.remove(inst);
-      inst.geometry.dispose();
-      if (Array.isArray(inst.material)) inst.material.forEach((m) => m.dispose());
-      else inst.material.dispose();
-    }
-    for (const tex of this.createdTextures) {
-      tex.dispose();
-    }
-    this.allInstancedMeshes = [];
-    this.createdTextures = [];
+    this.rig.dispose();
     this.agents = [];
+    this.elderGroups = [];
     this.nodes = [];
+    this.buildingGrid.clear();
+    this.obstacleGrid.clear();
+    this.npcGrid.clear();
   }
 }

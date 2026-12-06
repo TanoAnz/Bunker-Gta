@@ -29,7 +29,7 @@ export default function App() {
 
   const [loading, setLoading] = useState(true);
   const [loadingStatus, setLoadingStatus] = useState(
-    'Inizializzazione coordinate Piazza Garibaldi (37.2814° N, 14.0825° E)...'
+    'Inizializzazione coordinate Piazza Garibaldi / Chiesa Madre (37.2844° N, 14.0828° E)...'
   );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -47,8 +47,8 @@ export default function App() {
   const [selectedPoi, setSelectedPoi] = useState<PointOfInterest | null>(null);
 
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>({
-    lat: 37.2814,
-    lon: 14.0825,
+    lat: 37.2844,
+    lon: 14.0828,
     altitudeMeters: 334,
     cameraHeightAboveGround: 135,
     nearestPlace: 'Piazza Garibaldi',

@@ -4,7 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { localToLatLon, TerrainModel } from './geo';
 import { BuildingStyle, PointOfInterest, RiesiOsmData } from './osm';
-import { PedestrianSystem } from './pedestrians';
+import { PedestrianStats, PedestrianSystem } from './pedestrians';
 
 export type ExploreMode = 'aerial' | 'street';
 
@@ -2413,6 +2413,10 @@ export class RiesiWorldEngine {
     }
   }
 
+  public getPedestrianStats(): PedestrianStats {
+    return this.pedestrians.getStats();
+  }
+
   private bindEvents() {
     window.addEventListener('resize', this.onResize);
     window.addEventListener('keydown', this.onKeyDown);
@@ -2658,7 +2662,7 @@ export class RiesiWorldEngine {
       const elapsed = this.clock.getElapsedTime();
 
       this.updateNavigation(delta);
-      this.pedestrians.update(delta, elapsed, this.camera.position);
+      this.pedestrians.update(delta, elapsed, this.camera);
 
       for (let i = 0; i < this.clickablePins.length; i++) {
         this.clickablePins[i].rotation.y = elapsed * 0.9 + i * 0.4;

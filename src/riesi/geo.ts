@@ -1,6 +1,6 @@
 export const RIESI_CENTER = {
-  lat: 37.2814,
-  lon: 14.0825,
+  lat: 37.2844,
+  lon: 14.0828,
   name: 'Piazza Garibaldi',
 };
 

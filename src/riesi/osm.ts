@@ -66,6 +66,8 @@ export interface RiesiOsmData {
   pois: PointOfInterest[];
   teleports: PointOfInterest[];
   piazzaGaribaldiCenter: LocalPoint;
+  piazzaGaribaldiPolygon: LocalPoint[] | null;
+  sagratoChiesaMadreCenter: LocalPoint;
   chiesaMadreCenter: LocalPoint;
   municipioCenter: LocalPoint;
   villaComunaleCenter: LocalPoint;
@@ -171,7 +173,7 @@ function classifyBuildingStyleAndHeight(
 
   const isChiesaMadreName =
     /catena|chiesa\s+madre|matrice/i.test(name) ||
-    (isChurch && distFromCenter < 130 && center.x > -20 && center.z < 35);
+    (isChurch && distFromCenter < 90 && center.x < 10 && Math.abs(center.z) < 55);
 
   let style: BuildingStyle;
   if (isMunicipio) {
@@ -580,37 +582,58 @@ out skel qt;
   const crocifissoMatch = findBestMatch(/crocifisso/i);
   const sanGiovanniMatch = findBestMatch(/giovanni\s+bosco|salesian/i);
 
-  const piazzaGaribaldiCenter: LocalPoint = piazzaMatch
+  const piazzaGaribaldiPlaza = plazas.find((pl) => /garibaldi/i.test(pl.name || ''));
+  const piazzaGaribaldiCenter: LocalPoint = piazzaGaribaldiPlaza
+    ? piazzaGaribaldiPlaza.center
+    : piazzaMatch
     ? { x: piazzaMatch.x, z: piazzaMatch.z }
     : { x: 0, z: 0 };
+  const piazzaGaribaldiPolygon: LocalPoint[] | null = piazzaGaribaldiPlaza
+    ? piazzaGaribaldiPlaza.points
+    : null;
 
+  // Real Chiesa Madre (Maria SS. della Catena) sits on the western edge of Piazza Garibaldi (~37.28440, 14.08231)
   const chiesaMadreCenter: LocalPoint = chiesaMadre
     ? chiesaMadre.center
-    : { x: piazzaGaribaldiCenter.x + 26, z: piazzaGaribaldiCenter.z - 28 };
+    : { x: piazzaGaribaldiCenter.x - 44, z: piazzaGaribaldiCenter.z };
+
+  // Sagrato right between Chiesa Madre east facade and Piazza Garibaldi
+  const sagratoChiesaMadreCenter: LocalPoint = {
+    x: chiesaMadreCenter.x + (piazzaGaribaldiCenter.x - chiesaMadreCenter.x) * 0.56,
+    z: chiesaMadreCenter.z + (piazzaGaribaldiCenter.z - chiesaMadreCenter.z) * 0.56,
+  };
 
   const municipioCenter: LocalPoint = municipioMatch
     ? { x: municipioMatch.x, z: municipioMatch.z }
-    : { x: piazzaGaribaldiCenter.x - 32, z: piazzaGaribaldiCenter.z - 12 };
+    : { x: piazzaGaribaldiCenter.x - 64, z: piazzaGaribaldiCenter.z + 169 };
 
   // Real relative positions in Riesi when not explicitly tagged in OSM
   const villaComunaleCenter: LocalPoint = villaMatch
     ? { x: villaMatch.x, z: villaMatch.z }
-    : { x: piazzaGaribaldiCenter.x + 175, z: piazzaGaribaldiCenter.z + 150 };
+    : { x: piazzaGaribaldiCenter.x + 145, z: piazzaGaribaldiCenter.z + 590 };
 
   const crocifissoCenter: LocalPoint = crocifissoMatch
     ? { x: crocifissoMatch.x, z: crocifissoMatch.z }
-    : { x: piazzaGaribaldiCenter.x - 190, z: piazzaGaribaldiCenter.z - 110 };
+    : { x: piazzaGaribaldiCenter.x + 134, z: piazzaGaribaldiCenter.z - 52 };
 
   const sanGiovanniBoscoCenter: LocalPoint = sanGiovanniMatch
     ? { x: sanGiovanniMatch.x, z: sanGiovanniMatch.z }
-    : { x: piazzaGaribaldiCenter.x + 265, z: piazzaGaribaldiCenter.z + 245 };
+    : { x: piazzaGaribaldiCenter.x + 261, z: piazzaGaribaldiCenter.z + 536 };
 
   // Belvedere panoramic overlook on the eastern/southeastern edge of the Riesi ridge facing countryside & Trabia
   const belvedereCenter: LocalPoint = {
     x: piazzaGaribaldiCenter.x + 390,
-    z: piazzaGaribaldiCenter.z - 80,
+    z: piazzaGaribaldiCenter.z + 120,
   };
 
+  registerPoi({
+    id: 'poi-sagrato-chiesa-madre',
+    name: 'Sagrato Chiesa Madre',
+    category: 'piazza',
+    x: sagratoChiesaMadreCenter.x,
+    z: sagratoChiesaMadreCenter.z,
+    subtitle: 'Piazza Garibaldi · Ritrovo anziani davanti alla Chiesa Madre',
+  });
   registerPoi({
     id: 'poi-chiesa-madre',
     name: 'Chiesa Madre',
@@ -670,11 +693,19 @@ out skel qt;
       subtitle: 'Cuore storico di Riesi',
     },
     {
+      id: 'tp-sagrato-chiesa-madre',
+      name: 'Sagrato Chiesa Madre',
+      category: 'chiesa',
+      x: sagratoChiesaMadreCenter.x,
+      z: sagratoChiesaMadreCenter.z,
+      subtitle: 'Piazza Garibaldi · Basilica Maria SS. della Catena',
+    },
+    {
       id: 'tp-corso-vittorio',
       name: 'Corso Vittorio Emanuele',
       category: 'via',
       x: corsoMatch ? corsoMatch.x : 45,
-      z: corsoMatch ? corsoMatch.z : -110,
+      z: corsoMatch ? corsoMatch.z : 140,
       subtitle: 'Corso principale con balconi e negozi',
     },
     {
@@ -740,6 +771,8 @@ out skel qt;
     pois,
     teleports,
     piazzaGaribaldiCenter,
+    piazzaGaribaldiPolygon,
+    sagratoChiesaMadreCenter,
     chiesaMadreCenter,
     municipioCenter,
     villaComunaleCenter,
