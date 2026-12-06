@@ -4,20 +4,10 @@ export type BuildingStyle =
   | 'chiesa-madre'
   | 'church'
   | 'municipio'
-  | 'plaster-white'
   | 'plaster-cream'
   | 'plaster-ochre'
-  | 'plaster-tufo'
-  | 'raw-concrete';
-
-export type ShopSignKind =
-  | 'BAR'
-  | 'CAFFÈ'
-  | 'RISTORANTE'
-  | 'PANIFICIO'
-  | 'FARMACIA'
-  | 'TABACCHI'
-  | 'NEGOZIO';
+  | 'plaster-sand'
+  | 'raw-tufo';
 
 export interface BuildingFootprint {
   id: number;
@@ -28,8 +18,6 @@ export interface BuildingFootprint {
   isHistoricCore: boolean;
   hasBalconies: boolean;
   isCommercialGround: boolean;
-  commercialKind?: ShopSignKind;
-  hasDehors?: boolean;
   name?: string;
   center: LocalPoint;
 }
@@ -40,7 +28,6 @@ export type RoadClass =
   | 'secondary'
   | 'tertiary'
   | 'pedestrian'
-  | 'footway'
   | 'steps'
   | 'residential'
   | 'service';
@@ -63,27 +50,10 @@ export interface PlazaPolygon {
   center: LocalPoint;
 }
 
-export interface CommercialPoi {
-  id: string;
-  name: string;
-  kind: ShopSignKind;
-  hasDehors: boolean;
-  x: number;
-  z: number;
-  attachedToBuildingId?: number;
-}
-
-export interface ExtraChurchSite {
-  id: string;
-  name: string;
-  x: number;
-  z: number;
-}
-
 export interface PointOfInterest {
   id: string;
   name: string;
-  category: 'piazza' | 'via' | 'chiesa' | 'monumento' | 'servizio' | 'negozio' | 'panorama';
+  category: 'piazza' | 'via' | 'chiesa' | 'monumento' | 'servizio' | 'panorama';
   x: number;
   z: number;
   subtitle?: string;
@@ -95,12 +65,6 @@ export interface RiesiOsmData {
   plazas: PlazaPolygon[];
   pois: PointOfInterest[];
   teleports: PointOfInterest[];
-  commercialPois: CommercialPoi[];
-  extraChurches: ExtraChurchSite[];
-  osmTrees: LocalPoint[];
-  osmLamps: LocalPoint[];
-  osmBenches: LocalPoint[];
-  freePoiCount: number;
   piazzaGaribaldiCenter: LocalPoint;
   chiesaMadreCenter: LocalPoint;
   municipioCenter: LocalPoint;
@@ -136,7 +100,6 @@ type OsmElement = OsmNode | OsmWay | OsmRelation;
 
 const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
-  'https://lz4.overpass-api.de/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
@@ -176,42 +139,6 @@ function pointToSegmentDistSq(p: LocalPoint, a: LocalPoint, b: LocalPoint): numb
   const px = a.x + t * dx;
   const pz = a.z + t * dz;
   return (p.x - px) ** 2 + (p.z - pz) ** 2;
-}
-
-function classifyCommercialTags(
-  tags: Record<string, string>
-): { kind: ShopSignKind; hasDehors: boolean } | null {
-  const shop = (tags.shop || '').toLowerCase();
-  const amenity = (tags.amenity || '').toLowerCase();
-  const name = (tags.name || '').toLowerCase();
-
-  if (amenity === 'cafe' || /caff[eè]|pasticceria|gelateria/.test(name)) {
-    return { kind: 'CAFFÈ', hasDehors: true };
-  }
-  if (amenity === 'bar' || amenity === 'pub' || /\bbar\b|lounge|birreria/.test(name)) {
-    return { kind: 'BAR', hasDehors: true };
-  }
-  if (
-    amenity === 'restaurant' ||
-    amenity === 'fast_food' ||
-    amenity === 'ice_cream' ||
-    /ristorante|trattoria|pizzeria|osteria|tavola\s+calda/.test(name)
-  ) {
-    return { kind: 'RISTORANTE', hasDehors: true };
-  }
-  if (amenity === 'pharmacy' || shop === 'chemist' || /farmacia/.test(name)) {
-    return { kind: 'FARMACIA', hasDehors: false };
-  }
-  if (shop === 'bakery' || shop === 'pastry' || /panificio|forno|panetteria/.test(name)) {
-    return { kind: 'PANIFICIO', hasDehors: false };
-  }
-  if (shop === 'tobacco' || shop === 'newsagent' || /tabacchi|ricevitoria|edicola/.test(name)) {
-    return { kind: 'TABACCHI', hasDehors: false };
-  }
-  if (shop || amenity === 'bank' || amenity === 'post_office') {
-    return { kind: 'NEGOZIO', hasDehors: false };
-  }
-  return null;
 }
 
 function classifyBuildingStyleAndHeight(
@@ -254,16 +181,14 @@ function classifyBuildingStyleAndHeight(
   } else if (isChurch) {
     style = 'church';
   } else if (isHistoricCore) {
-    if (rand < 0.24) style = 'plaster-white';
-    else if (rand < 0.5) style = 'plaster-cream';
-    else if (rand < 0.74) style = 'plaster-ochre';
-    else if (rand < 0.92) style = 'plaster-tufo';
-    else style = 'raw-concrete';
+    if (rand < 0.34) style = 'plaster-cream';
+    else if (rand < 0.64) style = 'plaster-ochre';
+    else if (rand < 0.88) style = 'plaster-sand';
+    else style = 'raw-tufo';
   } else {
-    if (rand < 0.28) style = 'raw-concrete';
-    else if (rand < 0.48) style = 'plaster-white';
-    else if (rand < 0.68) style = 'plaster-cream';
-    else if (rand < 0.85) style = 'plaster-tufo';
+    if (rand < 0.32) style = 'raw-tufo';
+    else if (rand < 0.58) style = 'plaster-cream';
+    else if (rand < 0.8) style = 'plaster-sand';
     else style = 'plaster-ochre';
   }
 
@@ -306,6 +231,7 @@ function classifyBuildingStyleAndHeight(
     };
   }
 
+  // Alternate 1-2 story historic homes with 3-story palazzine
   if (isHistoricCore) {
     const lv = rand < 0.3 ? 1 : rand < 0.68 ? 2 : 3;
     return { height: lv * 3.25 + 0.6 + rand * 0.7, levels: lv, style, isHistoricCore };
@@ -350,7 +276,7 @@ function classifyRoad(
     case 'footway':
     case 'path':
     case 'cycleway':
-      return { roadClass: 'footway', width: 3.0, isMainAxis: false };
+      return { roadClass: 'service', width: 3.2, isMainAxis: false };
     case 'service':
     case 'track':
       return { roadClass: 'service', width: 4.0, isMainAxis: false };
@@ -369,20 +295,16 @@ export async function fetchRiesiOsmData(
   way["building"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
   relation["building"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
   way["highway"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  node["highway"="street_lamp"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
   way["place"="square"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  way["leisure"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
+  way["leisure"="park"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
+  way["leisure"="garden"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
   way["landuse"="grass"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
   node["amenity"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  way["amenity"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  node["shop"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  way["shop"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  node["leisure"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  node["natural"="tree"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
   node["historic"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
-  way["historic"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
   node["tourism"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
   node["place"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
+  way["amenity"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
+  way["historic"](around:${radius},${RIESI_CENTER.lat},${RIESI_CENTER.lon});
 );
 out body;
 >;
@@ -397,11 +319,11 @@ out skel qt;
     try {
       onStatus?.(
         i === 0
-          ? 'Scaricamento vie, edifici, negozi, alberi e lampioni da Overpass API...'
-          : `Server lento: fallback su mirror Overpass gratuito (${i + 1}/${OVERPASS_ENDPOINTS.length})...`
+          ? 'Scaricamento rete stradale, piazze ed edifici reali di Riesi da OpenStreetMap...'
+          : `Connessione al mirror OpenStreetMap (${i + 1}/${OVERPASS_ENDPOINTS.length})...`
       );
       const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), 22000);
+      const timer = window.setTimeout(() => controller.abort(), 24000);
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
@@ -423,34 +345,19 @@ out skel qt;
     );
   }
 
-  onStatus?.('Elaborazione strade 3D, facciate, negozi, chiese e alberi reali...');
+  onStatus?.('Generazione nastri stradali 3D e luoghi storici di Riesi...');
 
   const nodeMap = new Map<number, OsmNode>();
   const wayMap = new Map<number, OsmWay>();
   const ways: OsmWay[] = [];
   const relations: OsmRelation[] = [];
-  const taggedNodes: OsmNode[] = [];
-  const osmTrees: LocalPoint[] = [];
-  const osmLamps: LocalPoint[] = [];
-  const osmBenches: LocalPoint[] = [];
+  const poiNodes: OsmNode[] = [];
 
   for (const el of json.elements) {
     if (el.type === 'node') {
       nodeMap.set(el.id, el);
-      const tags = el.tags;
-      if (tags) {
-        if (tags.natural === 'tree') {
-          osmTrees.push(latLonToLocal(el.lat, el.lon));
-        }
-        if (tags.highway === 'street_lamp') {
-          osmLamps.push(latLonToLocal(el.lat, el.lon));
-        }
-        if (tags.amenity === 'bench') {
-          osmBenches.push(latLonToLocal(el.lat, el.lon));
-        }
-        if (tags.name || tags.amenity || tags.shop || tags.leisure || tags.historic || tags.tourism) {
-          taggedNodes.push(el);
-        }
+      if (el.tags && (el.tags.name || el.tags.amenity || el.tags.historic || el.tags.tourism)) {
+        poiNodes.push(el);
       }
     } else if (el.type === 'way') {
       wayMap.set(el.id, el);
@@ -517,24 +424,19 @@ out skel qt;
       }
     }
 
-    const isParkWay =
+    if (
+      tags.place === 'square' ||
       tags.leisure === 'park' ||
       tags.leisure === 'garden' ||
-      tags.leisure === 'playground' ||
-      tags.landuse === 'grass';
-    const isSquareWay = tags.place === 'square' || tags.amenity === 'marketplace';
-
-    if (isSquareWay || isParkWay) {
+      tags.landuse === 'grass'
+    ) {
       const pts = resolveWayPoints(w.nodes);
       if (pts.length >= 3) {
         const center = computeCentroid(pts);
         const isPiazzaGaribaldi =
           /garibaldi/i.test(tags.name || '') || Math.hypot(center.x, center.z) < 65;
-        const kind: PlazaPolygon['kind'] = isSquareWay
-          ? isPiazzaGaribaldi
-            ? 'piazza'
-            : 'square'
-          : 'park';
+        const kind: PlazaPolygon['kind'] =
+          tags.place === 'square' ? (isPiazzaGaribaldi ? 'piazza' : 'square') : 'park';
         plazas.push({ id: w.id, points: pts, kind, name: tags.name, center });
         if (tags.name) {
           registerPoi({
@@ -543,7 +445,7 @@ out skel qt;
             category: kind === 'park' ? 'monumento' : 'piazza',
             x: center.x,
             z: center.z,
-            subtitle: kind === 'park' ? 'Area verde pubblica' : 'Piazza storica',
+            subtitle: kind === 'park' ? 'Giardino pubblico' : 'Piazza storica',
           });
         }
       }
@@ -552,7 +454,6 @@ out skel qt;
 
   const buildings: BuildingFootprint[] = [];
   const seenBuildingWayIds = new Set<number>();
-  const commercialPois: CommercialPoi[] = [];
 
   const isNearMainAxis = (c: LocalPoint): boolean => {
     if (Math.hypot(c.x, c.z) < 95) return true;
@@ -573,10 +474,8 @@ out skel qt;
       style !== 'municipio' &&
       levels >= 2 &&
       (nearCorso || isHistoricCore);
-
-    const commercialTag = classifyCommercialTags(tags);
-    const isSpecial = style === 'chiesa-madre' || style === 'church' || style === 'municipio';
-    const isCommercialGround = !isSpecial && (Boolean(commercialTag) || nearCorso);
+    const isCommercialGround =
+      style !== 'chiesa-madre' && style !== 'church' && style !== 'municipio' && nearCorso;
 
     buildings.push({
       id,
@@ -587,36 +486,16 @@ out skel qt;
       isHistoricCore,
       hasBalconies,
       isCommercialGround,
-      commercialKind: commercialTag?.kind,
-      hasDehors: commercialTag?.hasDehors,
       name: tags.name,
       center,
     });
-
-    if (commercialTag && !isSpecial) {
-      commercialPois.push({
-        id: `cb-${id}`,
-        name: tags.name || commercialTag.kind,
-        kind: commercialTag.kind,
-        hasDehors: commercialTag.hasDehors,
-        x: center.x,
-        z: center.z,
-        attachedToBuildingId: id,
-      });
-    }
 
     if (tags.name) {
       registerPoi({
         id: `b-${id}`,
         name: tags.name,
         category:
-          style === 'chiesa-madre' || style === 'church'
-            ? 'chiesa'
-            : style === 'municipio'
-            ? 'servizio'
-            : commercialTag
-            ? 'negozio'
-            : 'monumento',
+          style === 'chiesa-madre' || style === 'church' ? 'chiesa' : style === 'municipio' ? 'servizio' : 'monumento',
         x: center.x,
         z: center.z,
         subtitle:
@@ -626,8 +505,6 @@ out skel qt;
             ? 'Palazzo di Città'
             : style === 'church'
             ? 'Chiesa storica'
-            : commercialTag
-            ? commercialTag.kind
             : 'Edificio',
       });
     }
@@ -663,56 +540,13 @@ out skel qt;
     }
   }
 
-  // Handle OSM commercial/amenity/worship nodes and attach shop/bar/restaurant signs onto nearest buildings
-  const rawWorshipNodes: Array<{ id: string; name: string; x: number; z: number }> = [];
-
-  for (const n of taggedNodes) {
+  for (const n of poiNodes) {
     const tags = n.tags || {};
-    const p = latLonToLocal(n.lat, n.lon);
-
-    const commercial = classifyCommercialTags(tags);
-    if (commercial) {
-      // Find nearest non-monument building within 18m
-      let nearestB: BuildingFootprint | undefined;
-      let bestD2 = 18 * 18;
-      for (const b of buildings) {
-        if (b.style === 'chiesa-madre' || b.style === 'church' || b.style === 'municipio') continue;
-        const d2 = (b.center.x - p.x) ** 2 + (b.center.z - p.z) ** 2;
-        if (d2 < bestD2) {
-          bestD2 = d2;
-          nearestB = b;
-        }
-      }
-      if (nearestB && !nearestB.commercialKind) {
-        nearestB.isCommercialGround = true;
-        nearestB.commercialKind = commercial.kind;
-        nearestB.hasDehors = commercial.hasDehors;
-      }
-      commercialPois.push({
-        id: `cn-${n.id}`,
-        name: tags.name || commercial.kind,
-        kind: commercial.kind,
-        hasDehors: commercial.hasDehors,
-        x: p.x,
-        z: p.z,
-        attachedToBuildingId: nearestB?.id,
-      });
-    }
-
-    if (tags.amenity === 'place_of_worship') {
-      rawWorshipNodes.push({
-        id: `wn-${n.id}`,
-        name: tags.name || 'Chiesa',
-        x: p.x,
-        z: p.z,
-      });
-    }
-
     if (!tags.name) continue;
+    const p = latLonToLocal(n.lat, n.lon);
     let cat: PointOfInterest['category'] = 'servizio';
     if (tags.amenity === 'place_of_worship') cat = 'chiesa';
-    else if (commercial) cat = 'negozio';
-    else if (tags.historic || tags.tourism || tags.leisure) cat = 'monumento';
+    else if (tags.historic || tags.tourism) cat = 'monumento';
     else if (tags.place === 'square' || /piazza/i.test(tags.name)) cat = 'piazza';
 
     registerPoi({
@@ -721,13 +555,7 @@ out skel qt;
       category: cat,
       x: p.x,
       z: p.z,
-      subtitle:
-        tags.shop ||
-        tags.amenity ||
-        tags.leisure ||
-        tags.historic ||
-        tags.tourism ||
-        'Punto di interesse',
+      subtitle: tags.amenity || tags.historic || tags.tourism || 'Punto di interesse',
     });
   }
 
@@ -764,6 +592,7 @@ out skel qt;
     ? { x: municipioMatch.x, z: municipioMatch.z }
     : { x: piazzaGaribaldiCenter.x - 32, z: piazzaGaribaldiCenter.z - 12 };
 
+  // Real relative positions in Riesi when not explicitly tagged in OSM
   const villaComunaleCenter: LocalPoint = villaMatch
     ? { x: villaMatch.x, z: villaMatch.z }
     : { x: piazzaGaribaldiCenter.x + 175, z: piazzaGaribaldiCenter.z + 150 };
@@ -776,37 +605,11 @@ out skel qt;
     ? { x: sanGiovanniMatch.x, z: sanGiovanniMatch.z }
     : { x: piazzaGaribaldiCenter.x + 265, z: piazzaGaribaldiCenter.z + 245 };
 
+  // Belvedere panoramic overlook on the eastern/southeastern edge of the Riesi ridge facing countryside & Trabia
   const belvedereCenter: LocalPoint = {
     x: piazzaGaribaldiCenter.x + 390,
     z: piazzaGaribaldiCenter.z - 80,
   };
-
-  // Collect all extra OSM churches beyond the 3 main named churches so each gets a full monumental church facade
-  const mainChurchCenters = [chiesaMadreCenter, crocifissoCenter, sanGiovanniBoscoCenter];
-  const isNearMainChurch = (x: number, z: number) =>
-    mainChurchCenters.some((c) => Math.hypot(c.x - x, c.z - z) < 38);
-
-  const extraChurches: ExtraChurchSite[] = [];
-  for (const b of buildings) {
-    if (b.style === 'church' && !isNearMainChurch(b.center.x, b.center.z)) {
-      if (!extraChurches.some((e) => Math.hypot(e.x - b.center.x, e.z - b.center.z) < 30)) {
-        extraChurches.push({
-          id: `ec-b-${b.id}`,
-          name: b.name || 'Chiesa di Riesi',
-          x: b.center.x,
-          z: b.center.z,
-        });
-      }
-    }
-  }
-  for (const wn of rawWorshipNodes) {
-    if (
-      !isNearMainChurch(wn.x, wn.z) &&
-      !extraChurches.some((e) => Math.hypot(e.x - wn.x, e.z - wn.z) < 30)
-    ) {
-      extraChurches.push(wn);
-    }
-  }
 
   registerPoi({
     id: 'poi-chiesa-madre',
@@ -930,25 +733,12 @@ out skel qt;
 
   pois.sort((a, b) => a.name.localeCompare(b.name, 'it'));
 
-  const freePoiCount =
-    pois.length +
-    commercialPois.length +
-    osmTrees.length +
-    osmLamps.length +
-    osmBenches.length;
-
   return {
     buildings,
     roads,
     plazas,
     pois,
     teleports,
-    commercialPois,
-    extraChurches,
-    osmTrees,
-    osmLamps,
-    osmBenches,
-    freePoiCount,
     piazzaGaribaldiCenter,
     chiesaMadreCenter,
     municipioCenter,

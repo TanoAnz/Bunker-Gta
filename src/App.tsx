@@ -191,19 +191,13 @@ export default function App() {
             </span>
           </div>
           {osmData && terrainData && (
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-stone-400 mt-0.5 font-mono-tabular">
+            <div className="flex items-center gap-2 text-[11px] text-stone-500 mt-0.5 font-mono-tabular">
               <span>{osmData.buildings.length} edifici</span>
               <span aria-hidden="true">·</span>
               <span>{osmData.roads.length} strade</span>
               <span aria-hidden="true">·</span>
-              <span>{osmData.freePoiCount} POI gratuiti</span>
-              <span aria-hidden="true">·</span>
               <span>
-                {terrainData.source === 'open-meteo-dem'
-                  ? 'DEM Copernicus'
-                  : terrainData.source === 'open-elevation'
-                  ? 'Open-Elevation'
-                  : 'Rilievo locale'}
+                {terrainData.source !== 'procedural-fallback' ? 'DEM reale' : 'Rilievo locale'}
               </span>
             </div>
           )}
