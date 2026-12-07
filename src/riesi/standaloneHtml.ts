@@ -195,11 +195,6 @@ export function buildStandaloneRiesiHtml(): string {
     import * as THREE from 'three';
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-    import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-    import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
     import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
     function detectSoftwareWebGL() {
@@ -1033,13 +1028,12 @@ export function buildStandaloneRiesiHtml(): string {
         loaderEl.style.display = 'none';
 
         const isSwGl = detectSoftwareWebGL();
-        if (!isSwGl) RectAreaLightUniformsLib.init();
         const wrap = document.getElementById('canvas-wrap');
         const renderer = new THREE.WebGLRenderer({ antialias: !isSwGl, powerPreference: 'high-performance' });
         renderer.outputColorSpace = THREE.SRGBColorSpace;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         renderer.toneMappingExposure = 1.05;
-        renderer.setPixelRatio(isSwGl ? 1 : Math.min(window.devicePixelRatio, 2));
+        renderer.setPixelRatio(isSwGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
         renderer.setSize(window.innerWidth, window.innerHeight);
         renderer.shadowMap.enabled = !isSwGl;
         renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -1064,20 +1058,11 @@ export function buildStandaloneRiesiHtml(): string {
         controls.target.set(pg.x + 2, startY + 4, pg.z - 4);
         controls.update();
 
-        let composer = null, bloomPass = null;
-        if (!isSwGl) {
-          composer = new EffectComposer(renderer);
-          composer.addPass(new RenderPass(scene, camera));
-          bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.22, 0.35, 0.92);
-          composer.addPass(bloomPass);
-          composer.addPass(new OutputPass());
-        }
-
         const hemi = new THREE.HemisphereLight('#d6e7f7', '#83725d', 0.92); scene.add(hemi);
         const sun = new THREE.DirectionalLight('#fff3db', 2.4);
-        sun.castShadow = !isSwGl; sun.shadow.mapSize.set(2048, 2048);
-        sun.shadow.camera.left = sun.shadow.camera.bottom = -420; sun.shadow.camera.right = sun.shadow.camera.top = 420; sun.shadow.camera.far = 1700;
-        sun.shadow.bias = -0.0001; sun.shadow.normalBias = 0.02; sun.shadow.radius = 2.6;
+        sun.castShadow = !isSwGl; sun.shadow.mapSize.set(1024, 1024);
+        sun.shadow.camera.left = sun.shadow.camera.bottom = -240; sun.shadow.camera.right = sun.shadow.camera.top = 240; sun.shadow.camera.far = 1150;
+        sun.shadow.bias = -0.00025; sun.shadow.normalBias = 0.03; sun.shadow.radius = 1.6;
         scene.add(sun); scene.add(sun.target);
 
         const skyMat = new THREE.ShaderMaterial({
@@ -1286,7 +1271,7 @@ export function buildStandaloneRiesiHtml(): string {
           bucketVerts[b.style] = vStart + vCount;
           buildingSlices.set(b.id, { st: b.style, start: vStart, count: vCount, mesh: null });
           buckets[b.style].push(wg);
-          const rg = new THREE.ExtrudeGeometry(shape, { depth: 0.25, bevelEnabled: true, bevelThickness: b.style === 'church' ? 1.8 : 1.15, bevelSize: -0.65, bevelSegments: 2, curveSegments: 1 });
+          const rg = new THREE.ExtrudeGeometry(shape, { depth: 0.25, bevelEnabled: true, bevelThickness: b.style === 'church' ? 1.8 : 1.15, bevelSize: -0.65, bevelSegments: 1, curveSegments: 1 });
           rg.rotateX(-Math.PI / 2); rg.translate(0, topY + 0.04, 0);
           roofs.push(rg);
 
@@ -1361,7 +1346,7 @@ export function buildStandaloneRiesiHtml(): string {
         const mRoofs = safeMerge(roofs);
         if (mRoofs) { const m = new THREE.Mesh(mRoofs, new THREE.MeshStandardMaterial({ map: roofTex.map, normalMap: roofTex.normalMap, normalScale: new THREE.Vector2(1.15, 1.15), roughnessMap: roofTex.roughnessMap, color: '#c96b46', roughness: 1.0, metalness: 0.02 })); m.castShadow = m.receiveShadow = !isSwGl; scene.add(m); }
         const mRidges = safeMerge(ridges);
-        if (mRidges) { const m = new THREE.Mesh(mRidges, new THREE.MeshStandardMaterial({ color: '#9c4b2f', roughness: 0.78 })); m.castShadow = !isSwGl; scene.add(m); }
+        if (mRidges) { const m = new THREE.Mesh(mRidges, new THREE.MeshStandardMaterial({ color: '#9c4b2f', roughness: 0.78 })); scene.add(m); }
 
         if (balSpots.length) {
           const slabG = new THREE.BoxGeometry(2.35, 0.16, 0.92);
@@ -1393,7 +1378,6 @@ export function buildStandaloneRiesiHtml(): string {
           const shGeo = safeMerge([shL, shR]);
           const wfInst = new THREE.InstancedMesh(wfGeo, new THREE.MeshStandardMaterial({ color: '#dfd5c3', roughness: 0.82 }), winSpots.length);
           const shInst = new THREE.InstancedMesh(shGeo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.72 }), winSpots.length);
-          wfInst.castShadow = shInst.castShadow = !isSwGl;
           winSpots.forEach((ws, i) => { dummy.position.set(ws.x, ws.y, ws.z); dummy.rotation.set(0, ws.ang, 0); dummy.scale.setScalar(1); dummy.updateMatrix(); wfInst.setMatrixAt(i, dummy.matrix); shInst.setMatrixAt(i, dummy.matrix); shInst.setColorAt(i, colTmp.set(ws.col)); });
           wfInst.instanceMatrix.needsUpdate = shInst.instanceMatrix.needsUpdate = true; if (shInst.instanceColor) shInst.instanceColor.needsUpdate = true;
           wfInst.computeBoundingSphere(); shInst.computeBoundingSphere(); scene.add(wfInst, shInst);
@@ -1477,10 +1461,9 @@ export function buildStandaloneRiesiHtml(): string {
           const nSign = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.65, 2.8), new THREE.MeshStandardMaterial({ map: makeRealShopSignTex('Bar Naif', 'bar'), roughness: 0.4 })); nSign.position.set(2.9, 3.25, -1.8);
           naifG.add(nCorn, nSign); groundFloorGroup.add(naifG);
         };
-        const shopRectLights = [];
+        let vitrineMatStandalone = null;
         const rebuildGroundFloors = () => {
-          for (const rl of shopRectLights) { scene.remove(rl); rl.dispose(); }
-          shopRectLights.length = 0;
+          vitrineMatStandalone = null;
           clearGroup(groundFloorGroup);
           const resDoors = [], resShutters = [], realShops = [];
           for (const b of osm.buildings) {
@@ -1513,7 +1496,8 @@ export function buildStandaloneRiesiHtml(): string {
             const vg = new THREE.BoxGeometry(3.4, 2.5, 0.25); vg.translate(0, 1.35, -0.08);
             const ag = new THREE.BoxGeometry(3.6, 0.18, 1.35); ag.rotateX(0.28); ag.translate(0, 2.75, 0.56);
             const sg = new THREE.BoxGeometry(2.85, 0.68, 0.12); sg.translate(0, 3.38, 0.22);
-            const vi = new THREE.InstancedMesh(vg, new THREE.MeshStandardMaterial({ color: '#1b232b', emissive: '#ffb85c', emissiveIntensity: 0.24, roughness: 0.25 }), realShops.length);
+            vitrineMatStandalone = new THREE.MeshStandardMaterial({ color: '#1b232b', emissive: '#ffb85c', emissiveIntensity: 0.24, roughness: 0.25 });
+            const vi = new THREE.InstancedMesh(vg, vitrineMatStandalone, realShops.length);
             const ai = new THREE.InstancedMesh(ag, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78 }), realShops.length);
             const awnPal = { bar: '#993d2b', negozio: '#1e3a5f', panificio: '#b45309', farmacia: '#15803d', banca: '#334155' };
             const tblSpots = [];
@@ -1532,15 +1516,6 @@ export function buildStandaloneRiesiHtml(): string {
             });
             vi.instanceMatrix.needsUpdate = ai.instanceMatrix.needsUpdate = true; if (ai.instanceColor) ai.instanceColor.needsUpdate = true;
             groundFloorGroup.add(vi, ai);
-            if (!isSwGl) {
-              const sortedS = [...realShops].sort((a, b) => Math.hypot(a.x - pg.x, a.z - pg.z) - Math.hypot(b.x - pg.x, b.z - pg.z));
-              for (let i = 0; i < Math.min(12, sortedS.length); i++) {
-                const rs = sortedS[i], rl = new THREE.RectAreaLight('#ffba66', 0.35, 3.2, 2.1);
-                rl.position.set(rs.x + rs.nx * 0.62, rs.y + 1.65, rs.z + rs.nz * 0.62);
-                rl.lookAt(rs.x + rs.nx * 6, rs.y + 1.0, rs.z + rs.nz * 6);
-                scene.add(rl); shopRectLights.push(rl);
-              }
-            }
             if (tblSpots.length) {
               const tTop = new THREE.CylinderGeometry(0.42, 0.42, 0.05, 8); tTop.translate(0, 0.76, 0);
               const tLeg = new THREE.CylinderGeometry(0.05, 0.16, 0.76, 6); tLeg.translate(0, 0.38, 0);
@@ -1732,7 +1707,7 @@ export function buildStandaloneRiesiHtml(): string {
           }
           const pTr = new THREE.InstancedMesh(safeMerge(ptParts), new THREE.MeshStandardMaterial({ color: '#745b43', roughness: 0.94 }), palmSpots.length);
           const pCr = new THREE.InstancedMesh(safeMerge(pfParts), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78 }), palmSpots.length);
-          pTr.castShadow = pCr.castShadow = !isSwGl;
+          pCr.castShadow = !isSwGl;
           const pCols = ['#4b7a38', '#568542', '#3f6c2f'];
           palmSpots.forEach((ps, i) => {
             dummy.position.set(ps.x, terrain.getHeight(ps.x, ps.z) + 0.15, ps.z); dummy.rotation.set(0, i * 1.37, 0); dummy.scale.setScalar(ps.sc); dummy.updateMatrix();
@@ -1788,7 +1763,7 @@ export function buildStandaloneRiesiHtml(): string {
         const lecCr = safeMerge([new THREE.DodecahedronGeometry(2.3, 1).scale(1.12, 0.86, 1.05).translate(0, 4.4, 0), new THREE.DodecahedronGeometry(1.5, 1).translate(0.9, 4.9, -0.5)]);
         const lTrInst = new THREE.InstancedMesh(lecTr, new THREE.MeshStandardMaterial({ color: '#584130', roughness: 0.92 }), 96);
         const lCrInst = new THREE.InstancedMesh(lecCr, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.84 }), 96);
-        lTrInst.castShadow = lCrInst.castShadow = !isSwGl;
+        lCrInst.castShadow = !isSwGl;
         const lPal = ['#35592d', '#3e6635', '#2d4e27'];
         for (let i = 0; i < 96; i++) {
           const ang = i * 2.39996, rad = 520 + (i % 16) * 42, lx = Math.cos(ang) * rad, lz = Math.sin(ang) * rad;
@@ -1851,25 +1826,26 @@ export function buildStandaloneRiesiHtml(): string {
         let mode = 'aerial', flyActive = false, sunHour = 10.5, fogFactor = 0.24, yaw = 0, pitch = -0.04;
         const flyCam = new THREE.Vector3(), flyTarget = new THREE.Vector3(), keys = {};
 
+        const _atmoDir = new THREE.Vector3(), _atmoTop = new THREE.Color(), _atmoHor = new THREE.Color(), _atmoHaze = new THREE.Color(), _atmoT1 = new THREE.Color(), _atmoT2 = new THREE.Color();
         function updateAtmo() {
           const p = THREE.MathUtils.clamp((sunHour - 6) / 14.2, -0.08, 1.08);
           const el = Math.sin(THREE.MathUtils.clamp(p, 0, 1) * Math.PI) * Math.PI * 0.43;
           const az = (p - 0.5) * Math.PI * 1.15;
-          const dir = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.max(-0.08, Math.sin(el)), Math.cos(az) * Math.cos(el) * 0.55).normalize();
-          sun.position.copy(controls.target).addScaledVector(dir, 720); sun.target.position.copy(controls.target);
+          _atmoDir.set(Math.sin(az) * Math.cos(el), Math.max(-0.08, Math.sin(el)), Math.cos(az) * Math.cos(el) * 0.55).normalize();
+          sun.position.copy(controls.target).addScaledVector(_atmoDir, 560); sun.target.position.copy(controls.target);
           const day = THREE.MathUtils.smoothstep(Math.sin(el), -0.05, 0.35), golden = THREE.MathUtils.clamp(1 - Math.abs(day - 0.38) * 2.2, 0, 1);
-          const skyTop = new THREE.Color('#0e172a').lerp(new THREE.Color('#2767b0'), day);
-          const hor = new THREE.Color('#1a2234').lerp(new THREE.Color('#f0a268'), golden * 0.85).lerp(new THREE.Color('#d7d3c5'), Math.max(0, day - golden * 0.4));
-          const haze = new THREE.Color('#1a2234').lerp(new THREE.Color('#eab07a'), golden * 0.72).lerp(new THREE.Color('#e3d7be'), Math.max(0, day - golden * 0.25));
-          skyMat.uniforms.topColor.value.copy(skyTop); skyMat.uniforms.horizonColor.value.copy(hor);
-          fog.color.copy(haze); fog.density = 0.0001 + fogFactor * 0.00135;
+          _atmoTop.set('#0e172a').lerp(_atmoT1.set('#2767b0'), day);
+          _atmoHor.set('#1a2234').lerp(_atmoT1.set('#f0a268'), golden * 0.85).lerp(_atmoT2.set('#d7d3c5'), Math.max(0, day - golden * 0.4));
+          _atmoHaze.set('#1a2234').lerp(_atmoT1.set('#eab07a'), golden * 0.72).lerp(_atmoT2.set('#e3d7be'), Math.max(0, day - golden * 0.25));
+          skyMat.uniforms.topColor.value.copy(_atmoTop); skyMat.uniforms.horizonColor.value.copy(_atmoHor);
+          fog.color.copy(_atmoHaze); fog.density = 0.0001 + fogFactor * 0.00135;
           sun.intensity = 0.16 + day * 2.4; hemi.intensity = 0.38 + day * 0.68;
-          hemi.color.copy(skyTop).lerp(new THREE.Color('#d6e7f7'), day);
-          hemi.groundColor.set('#2c2824').lerp(new THREE.Color('#8a7861'), day);
+          hemi.color.copy(_atmoTop).lerp(_atmoT1.set('#d6e7f7'), day);
+          hemi.groundColor.set('#2c2824').lerp(_atmoT1.set('#8a7861'), day);
           const night = 1 - THREE.MathUtils.smoothstep(day, 0.12, 0.48);
-          bMats.forEach(m => m.emissiveIntensity = night * 0.85);
+          for (let i = 0; i < bMats.length; i++) bMats[i].emissiveIntensity = night * 0.85;
           lampMat.emissiveIntensity = 0.15 + night * 2.2;
-          shopRectLights.forEach(rl => { rl.intensity = 0.25 + night * 5.2; });
+          if (vitrineMatStandalone) vitrineMatStandalone.emissiveIntensity = 0.24 + night * 0.95;
         }
         updateAtmo();
 
@@ -2009,7 +1985,7 @@ export function buildStandaloneRiesiHtml(): string {
           const eff = getEffectiveParams(b), baseY = minY - 3.2, topY = maxY + eff.h, shape = new THREE.Shape(sp);
           const wg = new THREE.ExtrudeGeometry(shape, { depth: Math.max(2.6, topY - baseY), bevelEnabled: false, curveSegments: 1 });
           wg.rotateX(-Math.PI / 2); wg.translate(0, baseY, 0);
-          const rg = new THREE.ExtrudeGeometry(shape, { depth: 0.25, bevelEnabled: true, bevelThickness: 1.15, bevelSize: -0.65, bevelSegments: 2, curveSegments: 1 });
+          const rg = new THREE.ExtrudeGeometry(shape, { depth: 0.25, bevelEnabled: true, bevelThickness: 1.15, bevelSize: -0.65, bevelSegments: 1, curveSegments: 1 });
           rg.rotateX(-Math.PI / 2); rg.translate(0, topY + 0.04, 0);
           const tex = styleTexMap[eff.style] || texCream, tint = getSampledTint(b);
           const wMat = new THREE.MeshStandardMaterial({ map: tex.map, normalMap: tex.normalMap, normalScale: new THREE.Vector2(0.92, 0.92), roughnessMap: tex.roughnessMap, emissiveMap: tex.em, emissive: '#ffbe66', emissiveIntensity: 0, color: tint || '#ffffff', roughness: 1.0, metalness: 0.04 });
@@ -2329,8 +2305,6 @@ export function buildStandaloneRiesiHtml(): string {
         window.addEventListener('resize', () => {
           const w = window.innerWidth, h = window.innerHeight;
           camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h);
-          if (composer) composer.setSize(w, h);
-          if (bloomPass) bloomPass.resolution.set(w, h);
         });
 
         const clock = new THREE.Clock(), fwdV = new THREE.Vector3(), rightV = new THREE.Vector3(), moveV = new THREE.Vector3(), telemetryEl = document.getElementById('telemetry');
@@ -2410,8 +2384,7 @@ export function buildStandaloneRiesiHtml(): string {
             const ll = localToLatLon(tx, tz);
             telemetryEl.textContent = ll.lat.toFixed(4) + '° N, ' + ll.lon.toFixed(4) + '° E · Alt. ' + Math.round(terrain.baseElev + terrain.getHeight(tx, tz)) + ' m s.l.m.';
           }
-          if (!isSwGl && composer) composer.render();
-          else renderer.render(scene, camera);
+          renderer.render(scene, camera);
           if (isSwGl) afterDraw(animate);
           else requestAnimationFrame(animate);
         }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { LocalPoint, TerrainModel } from './geo';
 import { RoadClass, RiesiOsmData } from './osm';
 import { TrafficStats, VehicleCategory } from './npcTypes';
+import { SpatialHash2D } from './spatialGrid';
 import { VEHICLE_SPECS, VehicleInstancedRig, VehiclePose } from './vehicleRig';
 
 export interface ParkedCarCollider {
@@ -75,6 +76,7 @@ interface TrafficLightJunction {
   signalState: 'green' | 'amber' | 'all_red';
   lightMatA: THREE.MeshBasicMaterial | null;
   lightMatB: THREE.MeshBasicMaterial | null;
+  lastColorKey: string;
   edgePhaseGroup: Map<number, 0 | 1>;
 }
 
@@ -161,6 +163,8 @@ export class TrafficSystem {
   private buildingBounds: Array<{ minX: number; maxX: number; minZ: number; maxZ: number; points: LocalPoint[] }> = [];
   private edgeVehiclesMap: Map<number, VehicleAgent[]> = new Map();
   private nodeBusyMap: Map<number, VehicleAgent[]> = new Map();
+  private pedGrid = new SpatialHash2D<{ id: number; x: number; z: number }>(8);
+  private parkedGrid = new SpatialHash2D<ParkedCarCollider>(10);
 
   private targetVehicleCount = 60;
   private nextVehicleId = 1;
@@ -183,6 +187,9 @@ export class TrafficSystem {
     this.terrain = terrain;
     this.osm = osm;
     this.parkedCars = parkedCars;
+    for (let i = 0; i < parkedCars.length; i++) {
+      this.parkedGrid.insert(parkedCars[i].x, parkedCars[i].z, parkedCars[i]);
+    }
     this.targetVehicleCount = Math.max(0, Math.min(120, Math.round(initialVehicleCount)));
     this.onTrafficEvent = onTrafficEvent;
 
@@ -511,6 +518,7 @@ export class TrafficSystem {
         signalState: 'green',
         lightMatA,
         lightMatB,
+        lastColorKey: '',
         edgePhaseGroup,
       });
     }
@@ -694,24 +702,28 @@ export class TrafficSystem {
       }
 
       if (j.lightMatA && j.lightMatB) {
-        const colA =
-          j.activeGroup === 0
-            ? j.signalState === 'green'
-              ? '#22c55e'
-              : j.signalState === 'amber'
-              ? '#f59e0b'
-              : '#ef4444'
-            : '#ef4444';
-        const colB =
-          j.activeGroup === 1
-            ? j.signalState === 'green'
-              ? '#22c55e'
-              : j.signalState === 'amber'
-              ? '#f59e0b'
-              : '#ef4444'
-            : '#ef4444';
-        j.lightMatA.color.set(colA);
-        j.lightMatB.color.set(colB);
+        const key = `${j.activeGroup}:${j.signalState}`;
+        if (key !== j.lastColorKey) {
+          j.lastColorKey = key;
+          const colA =
+            j.activeGroup === 0
+              ? j.signalState === 'green'
+                ? '#22c55e'
+                : j.signalState === 'amber'
+                ? '#f59e0b'
+                : '#ef4444'
+              : '#ef4444';
+          const colB =
+            j.activeGroup === 1
+              ? j.signalState === 'green'
+                ? '#22c55e'
+                : j.signalState === 'amber'
+                ? '#f59e0b'
+                : '#ef4444'
+              : '#ef4444';
+          j.lightMatA.color.set(colA);
+          j.lightMatB.color.set(colB);
+        }
       }
     }
   }
@@ -740,9 +752,14 @@ export class TrafficSystem {
       this.spawnOneVehicle(true);
     }
 
-    // Build spatial lookups per edge & per junction
+    // Build spatial lookups per edge, per junction, and per pedestrian grid
     for (const arr of this.edgeVehiclesMap.values()) arr.length = 0;
     for (const arr of this.nodeBusyMap.values()) arr.length = 0;
+    this.pedGrid.clear();
+    for (let i = 0; i < pedestrianPositions.length; i++) {
+      const p = pedestrianPositions[i];
+      this.pedGrid.insert(p.x, p.z, p);
+    }
 
     for (const v of this.vehicles) {
       let arr = this.edgeVehiclesMap.get(v.edgeId);
@@ -843,11 +860,13 @@ export class TrafficSystem {
       }
 
       if (v.nextEdgeId !== -1 && distToEnd < 22) {
-        const nextCars = this.edgeVehiclesMap.get(v.nextEdgeId) || [];
-        for (const other of nextCars) {
-          const otherSpec = VEHICLE_SPECS[other.category];
-          const gap = distToEnd + other.s - spec.length * 0.5 - otherSpec.length * 0.5;
-          if (gap < closestLeadGap) closestLeadGap = gap;
+        const nextCars = this.edgeVehiclesMap.get(v.nextEdgeId);
+        if (nextCars) {
+          for (const other of nextCars) {
+            const otherSpec = VEHICLE_SPECS[other.category];
+            const gap = distToEnd + other.s - spec.length * 0.5 - otherSpec.length * 0.5;
+            if (gap < closestLeadGap) closestLeadGap = gap;
+          }
         }
       }
 
@@ -862,41 +881,43 @@ export class TrafficSystem {
         }
       }
 
-      // 4. Pedestrian awareness (brake if pedestrian steps in front of vehicle lane)
-      let nearPedestrian: { id: number; x: number; z: number } | null = null;
+      // 4. Pedestrian awareness via spatial grid (brake if pedestrian steps in front of vehicle lane)
+      let nearPedId = -1;
       if (pedestrianPositions.length > 0) {
         const vx = v.pose.x;
         const vz = v.pose.z;
-        for (let p = 0; p < pedestrianPositions.length; p++) {
-          const ped = pedestrianPositions[p];
+        this.pedGrid.forEachNearby(vx, vz, 8, (ped) => {
           const pdx = ped.x - vx;
           const pdz = ped.z - vz;
           const dSq = pdx * pdx + pdz * pdz;
-          if (dSq > 64) continue; // > 8m
+          if (dSq > 64) return;
           const fwd = pdx * edge.dirX + pdz * edge.dirZ;
           const lat = Math.abs(pdx * edge.rightX + pdz * edge.rightZ);
           if (fwd > 0.4 && fwd < 6.8 && lat < spec.width * 0.68 + 0.45) {
             targetSpeed = Math.min(targetSpeed, fwd < 3.2 ? 0 : 2.0);
             if (fwd < 3.2) v.stoppedForVehicle = true;
-            nearPedestrian = ped;
-            break;
+            nearPedId = ped.id;
+            return false;
           }
-        }
+        });
       }
 
-      // 5. Parked car avoidance nudge
+      // 5. Parked car avoidance nudge via static spatial grid
       let desiredLatShift = 0;
-      for (let k = 0; k < this.parkedCars.length; k++) {
-        const pc = this.parkedCars[k];
-        const pdx = pc.x - v.pose.x;
-        const pdz = pc.z - v.pose.z;
-        if (pdx * pdx + pdz * pdz > 100) continue;
-        const fwd = pdx * edge.dirX + pdz * edge.dirZ;
-        const lat = pdx * edge.rightX + pdz * edge.rightZ;
-        if (fwd > -2.5 && fwd < 9.0 && Math.abs(lat) < spec.width * 0.5 + pc.radius + 0.35) {
-          desiredLatShift = lat >= 0 ? -0.65 : 0.45;
-          break;
-        }
+      if (this.parkedCars.length > 0) {
+        const vx = v.pose.x;
+        const vz = v.pose.z;
+        this.parkedGrid.forEachNearby(vx, vz, 10, (pc) => {
+          const pdx = pc.x - vx;
+          const pdz = pc.z - vz;
+          if (pdx * pdx + pdz * pdz > 100) return;
+          const fwd = pdx * edge.dirX + pdz * edge.dirZ;
+          const lat = pdx * edge.rightX + pdz * edge.rightZ;
+          if (fwd > -2.5 && fwd < 9.0 && Math.abs(lat) < spec.width * 0.5 + pc.radius + 0.35) {
+            desiredLatShift = lat >= 0 ? -0.65 : 0.45;
+            return false;
+          }
+        });
       }
       v.lateralShift += (desiredLatShift - v.lateralShift) * (1 - Math.exp(-5.0 * dt));
 
@@ -924,16 +945,16 @@ export class TrafficSystem {
           v.hornCooldown = 14 + this.rng() * 10;
           this.onTrafficEvent?.({
             vehicleId: v.id,
-            kind: nearPedestrian ? 'pedestrian_near_miss' : 'driver_horn',
+            kind: nearPedId >= 0 ? 'pedestrian_near_miss' : 'driver_horn',
             x: v.pose.x,
             z: v.pose.z,
             vehicleYaw: v.pose.yaw,
-            nearPedestrianIndex: nearPedestrian?.id,
+            nearPedestrianIndex: nearPedId >= 0 ? nearPedId : undefined,
           });
         }
       } else {
         v.waitSeconds = 0;
-        if (nearPedestrian && prevSpeed > 4.5 && v.isBraking && v.hornCooldown <= 0) {
+        if (nearPedId >= 0 && prevSpeed > 4.5 && v.isBraking && v.hornCooldown <= 0) {
           v.hornCooldown = 12;
           this.onTrafficEvent?.({
             vehicleId: v.id,
@@ -941,7 +962,7 @@ export class TrafficSystem {
             x: v.pose.x,
             z: v.pose.z,
             vehicleYaw: v.pose.yaw,
-            nearPedestrianIndex: nearPedestrian.id,
+            nearPedestrianIndex: nearPedId,
           });
         }
       }

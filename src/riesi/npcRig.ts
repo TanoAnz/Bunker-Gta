@@ -288,12 +288,13 @@ export class NpcInstancedRig {
     geo: THREE.BufferGeometry,
     mat: THREE.Material,
     maxCount: number,
-    castShadow: boolean
+    castShadow: boolean,
+    receiveShadow = false
   ): THREE.InstancedMesh {
     const inst = new THREE.InstancedMesh(geo, mat, maxCount);
     inst.frustumCulled = false;
     inst.castShadow = castShadow && !this.isSoftwareGl;
-    inst.receiveShadow = !this.isSoftwareGl;
+    inst.receiveShadow = receiveShadow && !this.isSoftwareGl;
     inst.count = 0;
     for (let i = 0; i < maxCount; i++) {
       inst.setColorAt(i, _white);
@@ -435,10 +436,10 @@ export class NpcInstancedRig {
 
     // 4 Head InstancedMeshes: [0]=smooth oval, [1]=smooth square, [2]=aged oval, [3]=aged square
     this.headInsts = [
-      this.createInst(ovalHeadGeo, skinSmoothMat, this.capacity, true),
-      this.createInst(squareHeadGeo, skinSmoothMat, this.capacity, true),
-      this.createInst(ovalHeadGeo.clone(), skinAgedMat, this.capacity, true),
-      this.createInst(squareHeadGeo.clone(), skinAgedMat, this.capacity, true),
+      this.createInst(ovalHeadGeo, skinSmoothMat, this.capacity, false),
+      this.createInst(squareHeadGeo, skinSmoothMat, this.capacity, false),
+      this.createInst(ovalHeadGeo.clone(), skinAgedMat, this.capacity, false),
+      this.createInst(squareHeadGeo.clone(), skinAgedMat, this.capacity, false),
     ];
 
     // --- 7 HAIRSTYLE / HEADGEAR GEOMETRIES ---
@@ -531,13 +532,13 @@ export class NpcInstancedRig {
 
     const hairMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88 });
     this.hairInsts = [
-      this.createInst(hairShortGeo, hairMat, this.capacity, true),
-      this.createInst(hairCurlyGeo, hairMat, this.capacity, true),
-      this.createInst(hairRecedingGeo, hairMat, this.capacity, true),
-      this.createInst(hairLongGeo, hairMat, this.capacity, true),
-      this.createInst(hairBobGeo, hairMat, this.capacity, true),
-      this.createInst(hairBunGeo, hairMat, this.capacity, true),
-      this.createInst(hatGeo, clothMat(0.82), this.capacity, true),
+      this.createInst(hairShortGeo, hairMat, this.capacity, false),
+      this.createInst(hairCurlyGeo, hairMat, this.capacity, false),
+      this.createInst(hairRecedingGeo, hairMat, this.capacity, false),
+      this.createInst(hairLongGeo, hairMat, this.capacity, false),
+      this.createInst(hairBobGeo, hairMat, this.capacity, false),
+      this.createInst(hairBunGeo, hairMat, this.capacity, false),
+      this.createInst(hatGeo, clothMat(0.82), this.capacity, false),
     ];
 
     // --- 3D FACIAL FEATURES (LOD 0) ---
@@ -662,18 +663,18 @@ export class NpcInstancedRig {
 
     // --- BODY INSTANCED MESHES ---
     this.torsoInst = this.createInst(torsoGeo, clothMat(0.84), this.capacity, true);
-    this.pelvisInst = this.createInst(pelvisGeo, clothMat(0.86), this.capacity, true);
+    this.pelvisInst = this.createInst(pelvisGeo, clothMat(0.86), this.capacity, false);
     this.skirtInst = this.createInst(skirtGeo, clothMat(0.84), this.capacity, true);
-    this.upperArmLInst = this.createInst(upperArmGeo, clothMat(0.84), this.capacity, true);
-    this.upperArmRInst = this.createInst(upperArmGeo, clothMat(0.84), this.capacity, true);
+    this.upperArmLInst = this.createInst(upperArmGeo, clothMat(0.84), this.capacity, false);
+    this.upperArmRInst = this.createInst(upperArmGeo, clothMat(0.84), this.capacity, false);
     this.forearmLInst = this.createInst(forearmGeo, clothMat(0.78), this.capacity, false);
     this.forearmRInst = this.createInst(forearmGeo, clothMat(0.78), this.capacity, false);
     this.handLInst = this.createInst(handGeo, skinSmoothMat, this.capacity, false);
     this.handRInst = this.createInst(handGeo, skinSmoothMat, this.capacity, false);
-    this.thighLInst = this.createInst(thighGeo, clothMat(0.86), this.capacity, true);
-    this.thighRInst = this.createInst(thighGeo, clothMat(0.86), this.capacity, true);
-    this.calfLInst = this.createInst(calfGeo, clothMat(0.86), this.capacity, true);
-    this.calfRInst = this.createInst(calfGeo, clothMat(0.86), this.capacity, true);
+    this.thighLInst = this.createInst(thighGeo, clothMat(0.86), this.capacity, false);
+    this.thighRInst = this.createInst(thighGeo, clothMat(0.86), this.capacity, false);
+    this.calfLInst = this.createInst(calfGeo, clothMat(0.86), this.capacity, false);
+    this.calfRInst = this.createInst(calfGeo, clothMat(0.86), this.capacity, false);
     this.shoeLInst = this.createInst(
       shoeGeo,
       new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.52, metalness: 0.08 }),

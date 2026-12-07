@@ -25,7 +25,8 @@ export interface RealShopEntry {
 // Aggiungi, correggi o rimuovi qualsiasi attività reale senza toccare il 3D.
 // ============================================================================
 export const NEGOZI_REALI_RIESI: RealShopEntry[] = [
-  { nome: 'Bar Naif', tipo: 'bar', lat: 37.28455, lon: 14.08301, via: 'Piazza Garibaldi' },
+  { nome: 'CARACAS', tipo: 'bar', lat: 37.28441, lon: 14.08298, via: 'Piazza Garibaldi' },
+  { nome: 'Caracas FOOD', tipo: 'bar', lat: 37.28430, lon: 14.08296, via: 'Piazza Garibaldi' },
   { nome: 'Bar Cin Cin Rindone', tipo: 'bar', lat: 37.28409, lon: 14.08241, via: 'Piazza Garibaldi' },
   { nome: 'Farmacia Verso', tipo: 'farmacia', lat: 37.28381, lon: 14.08369, via: 'Via Roma' },
   { nome: 'Tabacchi - Riv. N.3', tipo: 'negozio', lat: 37.28332, lon: 14.08241, via: 'Corso Vittorio Emanuele' },
@@ -270,20 +271,30 @@ function classifyBuildingStyleAndHeight(
     amenity === 'townhall' ||
     /municipio|palazzo\s+di\s+citt|comune\s+di\s+riesi/i.test(name);
 
+  const isChurchAnnexSouthOfMatrice =
+    !(/catena|chiesa\s+madre|matrice/i.test(name)) &&
+    (id === 1310267561 ||
+      id === 1309343035 ||
+      (center.x < -21 && center.z > 10 && Math.hypot(center.x + 32, center.z - 15.5) < 14));
+
   const isChurch =
-    bType === 'church' ||
-    bType === 'cathedral' ||
-    bType === 'chapel' ||
-    amenity === 'place_of_worship' ||
-    /chiesa|santuario|cappella|crocifisso|bosco/i.test(name);
+    !isChurchAnnexSouthOfMatrice &&
+    (bType === 'church' ||
+      bType === 'cathedral' ||
+      bType === 'chapel' ||
+      amenity === 'place_of_worship' ||
+      /chiesa|santuario|cappella|crocifisso|bosco/i.test(name));
 
   const isChiesaMadreName =
+    id === 1309343021 ||
     /catena|chiesa\s+madre|matrice/i.test(name) ||
     (isChurch && distFromCenter < 95 && center.x < 15 && Math.abs(center.z) < 65);
 
   let style: BuildingStyle;
   if (isMunicipio) {
     style = 'municipio';
+  } else if (isChurchAnnexSouthOfMatrice) {
+    style = 'plaster-ochre';
   } else if (isChiesaMadreName) {
     style = 'chiesa-madre';
   } else if (isChurch) {
@@ -315,6 +326,9 @@ function classifyBuildingStyleAndHeight(
     if (Number.isFinite(parsed) && parsed > 1.5 && parsed < 90) explicitHeight = parsed;
   }
 
+  if (isChurchAnnexSouthOfMatrice) {
+    return { height: Math.max(explicitHeight, 7.2), levels: 2, style, isHistoricCore };
+  }
   if (style === 'chiesa-madre') {
     return { height: Math.max(explicitHeight, 18.0), levels: 4, style, isHistoricCore };
   }
@@ -506,7 +520,8 @@ out skel qt;
 
   for (const w of ways) {
     const tags = w.tags || {};
-    if (tags.highway) {
+    const isPedestrianArea = tags.highway === 'pedestrian' && tags.area === 'yes';
+    if (tags.highway && !isPedestrianArea) {
       const pts = resolveWayPoints(w.nodes);
       if (pts.length >= 2) {
         const { roadClass, width, isMainAxis } = classifyRoad(tags);
@@ -545,6 +560,7 @@ out skel qt;
 
     if (
       tags.place === 'square' ||
+      isPedestrianArea ||
       tags.leisure === 'park' ||
       tags.leisure === 'garden' ||
       tags.landuse === 'grass'
@@ -555,8 +571,18 @@ out skel qt;
         const isPiazzaGaribaldi =
           /garibaldi/i.test(tags.name || '') || Math.hypot(center.x, center.z) < 65;
         const kind: PlazaPolygon['kind'] =
-          tags.place === 'square' ? (isPiazzaGaribaldi ? 'piazza' : 'square') : 'park';
-        plazas.push({ id: w.id, points: pts, kind, name: tags.name, center });
+          tags.place === 'square' || isPedestrianArea
+            ? isPiazzaGaribaldi
+              ? 'piazza'
+              : 'square'
+            : 'park';
+        plazas.push({
+          id: w.id,
+          points: pts,
+          kind,
+          name: tags.name || (isPedestrianArea && isPiazzaGaribaldi ? 'Piazza Garibaldi Isola' : undefined),
+          center,
+        });
         if (tags.name) {
           registerPoi({
             id: `p-${w.id}`,
@@ -767,12 +793,22 @@ out skel qt;
   const crocifissoMatch = findBestMatch(/crocifisso/i);
   const sanGiovanniMatch = findBestMatch(/giovanni\s+bosco|salesian/i);
 
-  const piazzaGaribaldiPlaza = plazas.find((pl) => /garibaldi/i.test(pl.name || ''));
+  const piazzaPedestrianPlateau =
+    plazas.find((pl) => pl.id === 1310267563) ||
+    plazas.find(
+      (pl) =>
+        pl.kind === 'piazza' &&
+        pl.center.x > -2 &&
+        Math.hypot(pl.center.x - 7, pl.center.z - 2) < 25 &&
+        polygonAreaApprox(pl.points) > 600
+    );
+  const piazzaGaribaldiPlaza =
+    piazzaPedestrianPlateau || plazas.find((pl) => /garibaldi/i.test(pl.name || ''));
   const piazzaGaribaldiCenter: LocalPoint = piazzaGaribaldiPlaza
     ? piazzaGaribaldiPlaza.center
     : piazzaMatch
     ? { x: piazzaMatch.x, z: piazzaMatch.z }
-    : { x: 0, z: 0 };
+    : { x: 7.7, z: 2.0 };
   const piazzaGaribaldiPolygon: LocalPoint[] | null = piazzaGaribaldiPlaza
     ? piazzaGaribaldiPlaza.points
     : null;
@@ -780,12 +816,12 @@ out skel qt;
   // Real Chiesa Madre (Maria SS. della Catena) sits on the western edge of Piazza Garibaldi (~37.28440, 14.08231)
   const chiesaMadreCenter: LocalPoint = chiesaMadre
     ? chiesaMadre.center
-    : { x: piazzaGaribaldiCenter.x - 28, z: piazzaGaribaldiCenter.z + 5 };
+    : { x: -41.3, z: 0.8 };
 
-  // Sagrato / piazza promenade right east of Chiesa Madre facade
+  // Sagrato / west Piazza promenade overlooking Chiesa Madre safely inside the pedestrian plateau
   const sagratoChiesaMadreCenter: LocalPoint = {
-    x: chiesaMadreCenter.x + (piazzaGaribaldiCenter.x - chiesaMadreCenter.x) * 0.68,
-    z: chiesaMadreCenter.z + (piazzaGaribaldiCenter.z - chiesaMadreCenter.z) * 0.68,
+    x: piazzaGaribaldiCenter.x - 8.5,
+    z: piazzaGaribaldiCenter.z + 2.5,
   };
 
   const municipioCenter: LocalPoint = municipioMatch

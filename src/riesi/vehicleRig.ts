@@ -194,7 +194,7 @@ function extrudeSideProfile(
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: innerW,
     bevelEnabled: true,
-    bevelSegments: 2,
+    bevelSegments: 1,
     steps: 1,
     bevelSize,
     bevelThickness: bevelSize,
@@ -518,7 +518,7 @@ export class VehicleInstancedRig {
 
     for (const cat of categories) {
       const geos = buildCategoryGeometries(cat);
-      bodyInsts[cat] = this.createInst(geos.body, paintMat, capacity, !isSoftwareGl);
+      bodyInsts[cat] = this.createInst(geos.body, paintMat, capacity, false);
       glassInsts[cat] = this.createInst(geos.glass, glassMat, capacity, false);
       trimInsts[cat] = this.createInst(geos.trim, trimMat, capacity, false);
       lodFarInsts[cat] = this.createInst(geos.lodFar, paintMat, capacity, false);

@@ -50,6 +50,12 @@ import {
   loadWorldAiState,
   saveWorldAiState,
 } from './npcPersistence';
+import {
+  computePiazzaAxisFromPolygon,
+  ElderSeatAnchor,
+  PIAZZA_BENCH_LOCAL_COORDS,
+  piazzaLocalToWorld,
+} from './piazzaGaribaldiBuilder';
 
 interface NavEdge {
   to: number;
@@ -146,7 +152,10 @@ interface NpcAgent {
   // Piazza Chiesa Madre elder group assignment & behavior
   elderGroupId: -1 | 0 | 1 | 2;
   elderSlotIdx: number;
+  isSeatedChair?: boolean;
+  hasNewspaper?: boolean;
   homeX: number;
+  homeY?: number;
   homeZ: number;
   homeYaw: number;
   elderState: ElderBehaviorState;
@@ -361,16 +370,34 @@ export class PedestrianSystem {
   private lastBumpReactAt = new Map<number, number>();
   private lastTrafficReactMs = 0;
 
+  // Reusable per-frame buffers (zero heap allocations in hot loop)
+  private cachedAllProfiles: NpcAiProfile[] = [];
+  private cachedAllPositions: Array<{ x: number; z: number }> = [];
+  private activePosPool: Array<{ id: number; x: number; z: number }> = [];
+  private activePosOut: Array<{ id: number; x: number; z: number }> = [];
+  private lod0List: NpcAgent[] = [];
+  private lod1List: NpcAgent[] = [];
+  private lod2List: NpcAgent[] = [];
+  private nearTownForSocial: NpcAgent[] = [];
+  private extraObstacles: Array<{ x: number; z: number; r: number }> = [];
+  private elderSeatAnchors: ElderSeatAnchor[] = [];
+
   constructor(
     scene: THREE.Scene,
     terrain: TerrainModel,
     osm: RiesiOsmData,
     isSoftwareGl: boolean,
-    aiCallbacks: PedestrianAiCallbacks = {}
+    aiCallbacks: PedestrianAiCallbacks = {},
+    piazzaOptions?: {
+      extraObstacles?: Array<{ x: number; z: number; r: number }>;
+      elderSeatAnchors?: ElderSeatAnchor[];
+    }
   ) {
     this.terrain = terrain;
     this.osm = osm;
     this.aiCallbacks = aiCallbacks;
+    this.extraObstacles = piazzaOptions?.extraObstacles ?? [];
+    this.elderSeatAnchors = piazzaOptions?.elderSeatAnchors ?? [];
     this.rig = new NpcInstancedRig(scene, TOTAL_NPCS, isSoftwareGl);
 
     this.buildCollisionGrids();
@@ -440,77 +467,10 @@ export class PedestrianSystem {
     };
 
     const pg = this.osm.piazzaGaribaldiCenter;
-    let piazzaAxisAngle = -0.34;
-    const piazzaPoly = this.osm.piazzaGaribaldiPolygon;
-    if (piazzaPoly && piazzaPoly.length >= 3) {
-      let bestLen = 0;
-      for (let i = 0; i < piazzaPoly.length; i++) {
-        const a = piazzaPoly[i];
-        const b = piazzaPoly[(i + 1) % piazzaPoly.length];
-        const len = Math.hypot(b.x - a.x, b.z - a.z);
-        if (len > bestLen) {
-          bestLen = len;
-          piazzaAxisAngle = Math.atan2(b.x - a.x, b.z - a.z);
-        }
-      }
-      if (Math.abs(Math.cos(piazzaAxisAngle)) < 0.35) {
-        piazzaAxisAngle += Math.PI * 0.5;
-      }
-      if (Math.cos(piazzaAxisAngle) < 0) {
-        piazzaAxisAngle += Math.PI;
-      }
-    }
-    const sinA = Math.sin(piazzaAxisAngle);
-    const cosA = Math.cos(piazzaAxisAngle);
-    const pLocal = (along: number, across: number) => ({
-      x: pg.x + along * sinA + across * cosA,
-      z: pg.z + along * cosA - across * sinA,
-    });
 
-    // Piazza Garibaldi travertine benches
-    for (const [along, across] of [
-      [-17, -7.8],
-      [-11, -7.8],
-      [-5, -7.8],
-      [1, -7.8],
-      [7, -7.8],
-      [13, -7.8],
-      [-17, 7.6],
-      [-7, 7.6],
-      [3, 7.6],
-      [12, 7.6],
-      [18, 7.6],
-      [20, 0],
-    ]) {
-      const p = pLocal(along, across);
-      addObs(p.x, p.z, 1.3);
-    }
-
-    // Square concrete citrus tree planters
-    for (const [along, across] of [
-      [-14, -8.2],
-      [-2, -8.2],
-      [10, -8.2],
-      [18, -8.2],
-      [-14, 8.0],
-      [-1, 8.0],
-      [9, 8.0],
-      [17, 8.0],
-    ]) {
-      const p = pLocal(along, across);
-      addObs(p.x, p.z, 1.05);
-    }
-
-    // Carved limestone totem & putto pedestal
-    const totemP = pLocal(4, -7.2);
-    addObs(totemP.x, totemP.z, 0.85);
-    const puttoP = pLocal(-4.5, 6.2);
-    addObs(puttoP.x, puttoP.z, 1.0);
-
-    // Bar Naif white steel pergola & tables
-    for (const along of [-15, -12, -9]) {
-      const np = pLocal(along, 10.6);
-      addObs(np.x, np.z, 2.5);
+    // Exact Piazza Garibaldi 3D furniture obstacles (lampioni, fioriere, tavolini, sedie, panchine, totem, dissuasori)
+    for (const obs of this.extraObstacles) {
+      addObs(obs.x, obs.z, obs.r);
     }
 
     // Church facades / entrance steps and Municipio palazzo footprint
@@ -624,22 +584,16 @@ export class PedestrianSystem {
     const pg = this.osm.piazzaGaribaldiCenter;
     const vc = this.osm.villaComunaleCenter;
 
-    // Real Piazza Garibaldi benches (matching worldEngine.ts geometry & facing)
-    const pgBenches: Array<[number, number, number]> = [
-      [-19, -4, Math.PI / 2],
-      [-19, 4, Math.PI / 2],
-      [-5, -15, 0],
-      [5, -15, 0],
-      [18, 2, -Math.PI / 2],
-      [6, 15, Math.PI],
-      [-6, 15, Math.PI],
-    ];
-    pgBenches.forEach(([bx, bz, yaw], idx) => {
+    // Real Piazza Garibaldi travertine slab benches (matching piazzaGaribaldiBuilder.ts)
+    const axisAngle = computePiazzaAxisFromPolygon(this.osm.piazzaGaribaldiPolygon);
+    PIAZZA_BENCH_LOCAL_COORDS.forEach(([al, ac, rot], idx) => {
+      const wp = piazzaLocalToWorld(al, ac, pg, axisAngle);
+      const yaw = axisAngle + rot;
       this.worldPlaces.benches.push({
         id: `bench-pg-${idx}`,
         name: 'Panchina di Piazza Garibaldi',
-        x: pg.x + bx + Math.sin(yaw) * 0.14,
-        z: pg.z + bz + Math.cos(yaw) * 0.14,
+        x: wp.x + Math.sin(yaw) * 0.12,
+        z: wp.z + Math.cos(yaw) * 0.12,
         yaw,
         occupiedByNpcId: -1,
       });
@@ -1177,40 +1131,31 @@ export class PedestrianSystem {
   private spawnAllNpcs() {
     const rng = seededRandom(20261205);
 
-    // 1. Place 3 distinct groups of 5 elderly NPCs on Sagrato Chiesa Madre / Piazza Garibaldi reale
+    // 1. Place 3 distinct groups of 5 elderly NPCs in Piazza Garibaldi
+    // Group 0 seats 4 male elders on the iconic chairs facing Chiesa Madre (Photo 4) + 1 standing companion
     const sg = this.osm.sagratoChiesaMadreCenter;
     const pg = this.osm.piazzaGaribaldiCenter;
     const poly = this.osm.piazzaGaribaldiPolygon;
+    const axisAng = computePiazzaAxisFromPolygon(poly);
+    const pLoc = (along: number, across: number): [number, number] => {
+      const wp = piazzaLocalToWorld(along, across, pg, axisAng);
+      return [wp.x, wp.z];
+    };
 
-    let axisAng = -0.34;
-    if (poly && poly.length >= 3) {
-      let bestLen = 0;
-      for (let i = 0; i < poly.length; i++) {
-        const a = poly[i];
-        const b = poly[(i + 1) % poly.length];
-        const len = Math.hypot(b.x - a.x, b.z - a.z);
-        if (len > bestLen) {
-          bestLen = len;
-          axisAng = Math.atan2(b.x - a.x, b.z - a.z);
-        }
-      }
-      if (Math.abs(Math.cos(axisAng)) < 0.35) axisAng += Math.PI * 0.5;
-    }
-    const sA = Math.sin(axisAng);
-    const cA = Math.cos(axisAng);
-    const pLoc = (along: number, across: number): [number, number] => [
-      pg.x + along * sA + across * cA,
-      pg.z + along * cA - across * sA,
-    ];
+    const g0Center =
+      this.elderSeatAnchors.length > 0
+        ? {
+            x:
+              this.elderSeatAnchors.reduce((acc, s) => acc + s.x, 0) /
+              this.elderSeatAnchors.length,
+            z:
+              this.elderSeatAnchors.reduce((acc, s) => acc + s.z, 0) /
+              this.elderSeatAnchors.length,
+          }
+        : this.findSafeGroupAnchor(sg.x + 1.0, sg.z - 2.0, [], poly);
 
-    const idealAnchors: Array<[number, number]> = [
-      [sg.x + 1.0, sg.z - 2.0], // Group 0: Sagrato Chiesa Madre (west promenade edge)
-      pLoc(11.0, 1.5), // Group 1: South-east open geometric promenade
-      pLoc(-5.5, -1.0), // Group 2: Central-north open geometric promenade
-    ];
-
-    const chosenAnchors: Array<{ x: number; z: number }> = [];
-    for (const [ix, iz] of idealAnchors) {
+    const chosenAnchors: Array<{ x: number; z: number }> = [g0Center];
+    for (const [ix, iz] of [pLoc(11.0, 1.5), pLoc(-6.0, 1.5)]) {
       const safe = this.findSafeGroupAnchor(ix, iz, chosenAnchors, poly);
       chosenAnchors.push(safe);
     }
@@ -1231,15 +1176,28 @@ export class PedestrianSystem {
         const id = this.agents.length;
         memberIds.push(id);
 
-        const baseAng = (slot / 5) * Math.PI * 2 + (rng() - 0.5) * 0.24 + g * 0.4;
-        const r = circleR + (rng() - 0.5) * 0.22;
-        let sx = anchor.x + Math.cos(baseAng) * r;
-        let sz = anchor.z + Math.sin(baseAng) * r;
-        const pushed = this.resolveBuildingPush(sx, sz, 0.85);
-        sx = pushed.x;
-        sz = pushed.z;
-        const sy = this.terrain.getHeight(sx, sz) + 0.34;
-        const homeYaw = Math.atan2(anchor.x - sx, anchor.z - sz);
+        const seatAnchor = g === 0 && slot < this.elderSeatAnchors.length ? this.elderSeatAnchors[slot] : null;
+        let sx = 0;
+        let sy = 0;
+        let sz = 0;
+        let homeYaw = 0;
+
+        if (seatAnchor) {
+          sx = seatAnchor.x;
+          sy = seatAnchor.y;
+          sz = seatAnchor.z;
+          homeYaw = seatAnchor.yaw;
+        } else {
+          const baseAng = (slot / 5) * Math.PI * 2 + (rng() - 0.5) * 0.24 + g * 0.4;
+          const r = circleR + (rng() - 0.5) * 0.22;
+          sx = anchor.x + Math.cos(baseAng) * r;
+          sz = anchor.z + Math.sin(baseAng) * r;
+          const pushed = this.resolveBuildingPush(sx, sz, 0.85);
+          sx = pushed.x;
+          sz = pushed.z;
+          sy = this.terrain.getHeight(sx, sz) + 0.4;
+          homeYaw = Math.atan2(anchor.x - sx, anchor.z - sz);
+        }
 
         const gender = elderGenders[g * 5 + slot];
         const appearance = this.createAppearance(rng, gender, 'elder', true);
@@ -1267,15 +1225,15 @@ export class PedestrianSystem {
             walkBlend: 0,
             gaitPhase: rng() * Math.PI * 2,
             headYaw: 0,
-            headPitch: 0,
+            headPitch: seatAnchor?.hasNewspaper ? 0.22 : 0,
             torsoLeanOffset: 0,
             torsoTwistOffset: 0,
-            armGestureL: 0,
-            armGestureR: 0,
+            armGestureL: seatAnchor?.hasNewspaper ? -0.68 : 0,
+            armGestureR: seatAnchor?.hasNewspaper ? -0.68 : 0,
             armOutL: 0,
             armOutR: 0,
-            elbowBendExtraL: 0,
-            elbowBendExtraR: 0,
+            elbowBendExtraL: seatAnchor?.hasNewspaper ? 0.85 : 0,
+            elbowBendExtraR: seatAnchor?.hasNewspaper ? 0.85 : 0,
             mouthOpen: 0,
             smileAmount: 0.1,
             browRaise: 0,
@@ -1286,7 +1244,7 @@ export class PedestrianSystem {
             blink: 0,
             caneTilt: 0.04,
             isPausing: true,
-            sitAmount: 0,
+            sitAmount: seatAnchor ? 1 : 0,
           },
           seed: rng() * 200,
           ai,
@@ -1318,7 +1276,10 @@ export class PedestrianSystem {
           lastPlayerGreetAt: -99,
           elderGroupId: g as 0 | 1 | 2,
           elderSlotIdx: slot,
+          isSeatedChair: Boolean(seatAnchor),
+          hasNewspaper: Boolean(seatAnchor?.hasNewspaper),
           homeX: sx,
+          homeY: sy,
           homeZ: sz,
           homeYaw,
           elderState: 'in_group',
@@ -1524,8 +1485,10 @@ export class PedestrianSystem {
     }
 
     // Seed initial social relationships & hydrate any saved game state
-    const allProfiles = this.agents.map((a) => a.ai);
-    seedInitialSocialGraph(allProfiles);
+    this.cachedAllProfiles = this.agents.map((a) => a.ai);
+    this.cachedAllPositions = this.agents.map((a) => ({ x: a.pose.x, z: a.pose.z }));
+    this.activePosPool = this.agents.map((a) => ({ id: a.id, x: a.pose.x, z: a.pose.z }));
+    seedInitialSocialGraph(this.cachedAllProfiles);
     const persisted = loadWorldAiState();
     if (persisted && persisted.npcs.length === this.agents.length) {
       for (const rec of persisted.npcs) {
@@ -1695,7 +1658,7 @@ export class PedestrianSystem {
     playerZ: number,
     playerNearPiazza: boolean
   ) {
-    const allProfiles = this.agents.map((ag) => ag.ai);
+    const allProfiles = this.cachedAllProfiles;
     const simHours = this.getSimTotalHours();
 
     // 1. Trigger occasional inter-group interactions (wave across groups, pair chat, short stroll)
@@ -1704,7 +1667,7 @@ export class PedestrianSystem {
       this.interGroupTimer = 9.5 + Math.abs(Math.sin(elapsed * 0.7)) * 8.5;
 
       const available = this.agents.filter(
-        (a) => a.role === 'piazza_elder' && a.elderState === 'in_group'
+        (a) => a.role === 'piazza_elder' && a.elderState === 'in_group' && !a.isSeatedChair
       );
       if (available.length >= 4) {
         const pickIdx = Math.floor(Math.abs(Math.sin(elapsed * 3.7)) * available.length) % available.length;
@@ -2000,36 +1963,50 @@ export class PedestrianSystem {
 
         if (a.elderState === 'in_group') {
           a.ai.activity = 'hanging_out_plaza';
-          a.ai.activityLabel =
-            grp.id === 0 ? 'Conversa al Sagrato Chiesa Madre' : 'Conversa in Piazza Garibaldi';
-          a.microShiftTimer -= dt;
-          if (a.microShiftTimer <= 0) {
-            a.microShiftTimer = 7.0 + Math.abs(Math.sin(elapsed + a.seed)) * 11.0;
-            a.microOffsetX = Math.sin(elapsed * 3.1 + a.seed) * 0.28;
-            a.microOffsetZ = Math.cos(elapsed * 2.7 + a.seed) * 0.28;
-          }
+          a.ai.activityLabel = a.isSeatedChair
+            ? 'Conversa seduto in Piazza Garibaldi'
+            : grp.id === 0
+            ? 'Conversa al Sagrato Chiesa Madre'
+            : 'Conversa in Piazza Garibaldi';
 
-          const destX = a.homeX + a.microOffsetX;
-          const destZ = a.homeZ + a.microOffsetZ;
-          const distToSpot = Math.hypot(destX - a.pose.x, destZ - a.pose.z);
-
-          if (distToSpot > 0.08) {
-            a.pose.walkBlend = THREE.MathUtils.damp(a.pose.walkBlend, 0.55, 6, dt);
-            const step = Math.min(distToSpot, 0.7 * dt);
-            a.pose.x += ((destX - a.pose.x) / distToSpot) * step;
-            a.pose.z += ((destZ - a.pose.z) / distToSpot) * step;
-            a.pose.gaitPhase += step * a.strideFreq;
+          if (a.isSeatedChair) {
+            a.pose.x = a.homeX;
+            a.pose.y = a.homeY ?? this.terrain.getHeight(a.homeX, a.homeZ) + 0.4;
+            a.pose.z = a.homeZ;
+            a.pose.yaw = a.homeYaw;
+            a.pose.walkBlend = 0;
+            a.pose.sitAmount = 1;
+            a.pose.isPausing = true;
           } else {
-            a.pose.walkBlend = THREE.MathUtils.damp(a.pose.walkBlend, 0, 7, dt);
-          }
+            a.microShiftTimer -= dt;
+            if (a.microShiftTimer <= 0) {
+              a.microShiftTimer = 7.0 + Math.abs(Math.sin(elapsed + a.seed)) * 11.0;
+              a.microOffsetX = Math.sin(elapsed * 3.1 + a.seed) * 0.28;
+              a.microOffsetZ = Math.cos(elapsed * 2.7 + a.seed) * 0.28;
+            }
 
-          a.pose.y = THREE.MathUtils.damp(
-            a.pose.y,
-            this.terrain.getHeight(a.pose.x, a.pose.z) + 0.34,
-            12,
-            dt
-          );
-          a.pose.yaw = dampAngle(a.pose.yaw, a.homeYaw, 4.5, dt);
+            const destX = a.homeX + a.microOffsetX;
+            const destZ = a.homeZ + a.microOffsetZ;
+            const distToSpot = Math.hypot(destX - a.pose.x, destZ - a.pose.z);
+
+            if (distToSpot > 0.08) {
+              a.pose.walkBlend = THREE.MathUtils.damp(a.pose.walkBlend, 0.55, 6, dt);
+              const step = Math.min(distToSpot, 0.7 * dt);
+              a.pose.x += ((destX - a.pose.x) / distToSpot) * step;
+              a.pose.z += ((destZ - a.pose.z) / distToSpot) * step;
+              a.pose.gaitPhase += step * a.strideFreq;
+            } else {
+              a.pose.walkBlend = THREE.MathUtils.damp(a.pose.walkBlend, 0, 7, dt);
+            }
+
+            a.pose.y = THREE.MathUtils.damp(
+              a.pose.y,
+              this.terrain.getHeight(a.pose.x, a.pose.z) + 0.4,
+              12,
+              dt
+            );
+            a.pose.yaw = dampAngle(a.pose.yaw, a.homeYaw, 4.5, dt);
+          }
 
           const isSpeaker = s === grp.activeSpeakerSlot;
           const isLaughing = grp.laughTimer > 0;
@@ -2167,6 +2144,14 @@ export class PedestrianSystem {
               6,
               dt
             );
+          }
+
+          if (a.hasNewspaper && !isSpeaker) {
+            a.pose.headPitch = THREE.MathUtils.damp(a.pose.headPitch, 0.24, 6, dt);
+            a.pose.armGestureL = THREE.MathUtils.damp(a.pose.armGestureL, -0.68, 6, dt);
+            a.pose.armGestureR = THREE.MathUtils.damp(a.pose.armGestureR, -0.68, 6, dt);
+            a.pose.elbowBendExtraL = THREE.MathUtils.damp(a.pose.elbowBendExtraL, 0.85, 6, dt);
+            a.pose.elbowBendExtraR = THREE.MathUtils.damp(a.pose.elbowBendExtraR, 0.85, 6, dt);
           }
         } else if (a.elderState === 'waving_peer') {
           a.elderTimer -= dt;
@@ -2307,15 +2292,18 @@ export class PedestrianSystem {
 
   private assignNewTownDecision(a: NpcAgent, elapsed: number) {
     this.releaseBenchIfAny(a);
-    const allProfiles = this.agents.map((ag) => ag.ai);
-    const allPositions = this.agents.map((ag) => ({ x: ag.pose.x, z: ag.pose.z }));
+    const allProfiles = this.cachedAllProfiles;
+    for (let i = 0; i < this.agents.length; i++) {
+      this.cachedAllPositions[i].x = this.agents[i].pose.x;
+      this.cachedAllPositions[i].z = this.agents[i].pose.z;
+    }
     const rngVal = Math.abs(Math.sin(elapsed * 3.17 + a.id * 11.3));
     const decision = chooseTownRoutineDecision(
       a.ai,
       this.simHour,
       this.worldPlaces,
       allProfiles,
-      allPositions,
+      this.cachedAllPositions,
       rngVal,
       this.getSimTotalHours()
     );
@@ -2837,7 +2825,7 @@ export class PedestrianSystem {
     const minDist = 0.94;
     const minDistSq = minDist * minDist;
     const simHours = this.getSimTotalHours();
-    const allProfiles = this.agents.map((ag) => ag.ai);
+    const allProfiles = this.cachedAllProfiles;
 
     for (const a of nearTown) {
       if (a.townState !== 'walking') continue;
@@ -3051,12 +3039,16 @@ export class PedestrianSystem {
   }
 
   public getActivePedestrianPositions(): Array<{ id: number; x: number; z: number }> {
-    const out: Array<{ id: number; x: number; z: number }> = [];
-    for (const a of this.agents) {
+    this.activePosOut.length = 0;
+    for (let i = 0; i < this.agents.length; i++) {
+      const a = this.agents[i];
       if (a.townState === 'at_home') continue;
-      out.push({ id: a.id, x: a.pose.x, z: a.pose.z });
+      const slot = this.activePosPool[i];
+      slot.x = a.pose.x;
+      slot.z = a.pose.z;
+      this.activePosOut.push(slot);
     }
-    return out;
+    return this.activePosOut;
   }
 
   public reportPlayerMovement(
@@ -3237,15 +3229,22 @@ export class PedestrianSystem {
       }
     }
 
-    // Periodic non-blocking autosave every 20 seconds
+    // Periodic non-blocking autosave every 20 seconds (deferred off render frame)
     this.autosaveTimer += dt;
     if (this.autosaveTimer >= 20) {
       this.autosaveTimer = 0;
-      saveWorldAiState(
-        this.agents.map((ag) => ag.ai),
-        this.simHour,
-        this.simDay
-      );
+      const runSave = () => {
+        if (this.agents.length === 0) return;
+        saveWorldAiState(this.cachedAllProfiles, this.simHour, this.simDay);
+      };
+      if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+        (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback(
+          runSave,
+          { timeout: 1500 }
+        );
+      } else {
+        setTimeout(runSave, 0);
+      }
     }
 
     // Update camera frustum for true frustum culling
@@ -3258,9 +3257,9 @@ export class PedestrianSystem {
     const camAlt = Math.max(0, camPos.y - camGround);
     const isGroundView = camAlt < 12;
 
-    const lod0Dist = camAlt > 85 ? 45 : 62;
-    const lod1Dist = camAlt > 110 ? 125 : 155;
-    const lod2Dist = camAlt > 160 ? 460 : 380;
+    const lod0Dist = camAlt > 85 ? 40 : 56;
+    const lod1Dist = camAlt > 110 ? 115 : 140;
+    const lod2Dist = camAlt > 160 ? 430 : 350;
     const lod0DistSq = lod0Dist * lod0Dist;
     const lod1DistSq = lod1Dist * lod1Dist;
     const lod2DistSq = lod2Dist * lod2Dist;
@@ -3273,10 +3272,14 @@ export class PedestrianSystem {
       this.updateElderConversations(groupDt, elapsed, camPos.x, camPos.z, playerNearPiazza);
     }
 
-    const lod0List: NpcAgent[] = [];
-    const lod1List: NpcAgent[] = [];
-    const lod2List: NpcAgent[] = [];
-    const nearTownForSocial: NpcAgent[] = [];
+    const lod0List = this.lod0List;
+    const lod1List = this.lod1List;
+    const lod2List = this.lod2List;
+    const nearTownForSocial = this.nearTownForSocial;
+    lod0List.length = 0;
+    lod1List.length = 0;
+    lod2List.length = 0;
+    nearTownForSocial.length = 0;
 
     const midSlice = this.midBatchOffset;
     const farSlice = this.farBatchOffset;
@@ -3646,7 +3649,6 @@ export class PedestrianSystem {
 
   public resetAiStateNow(): void {
     clearWorldAiState();
-    const allProfiles = this.agents.map((a) => a.ai);
     for (const a of this.agents) {
       const fresh = createInitialNpcProfile(
         a.id,
@@ -3661,9 +3663,9 @@ export class PedestrianSystem {
       fresh.portrait = toPortraitAppearance(a.appearance);
       a.ai = fresh;
     }
-    seedInitialSocialGraph(this.agents.map((a) => a.ai));
+    this.cachedAllProfiles = this.agents.map((a) => a.ai);
+    seedInitialSocialGraph(this.cachedAllProfiles);
     this.saveAiStateNow();
-    void allProfiles;
   }
 
   public getStats(): PedestrianStats {

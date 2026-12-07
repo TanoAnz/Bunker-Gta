@@ -1,13 +1,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { localToLatLon, TerrainModel } from './geo';
+import { snapShadowCenter } from './spatialGrid';
 import {
   BuildingFootprint,
   BuildingStyle,
@@ -33,6 +29,15 @@ import {
 import { PlayerMemoryPatch } from './npcBrain';
 import { loadWorldUserPrefs } from './npcPersistence';
 import { RealPhotoPoint } from './realPhotos';
+import {
+  buildPiazzaGaribaldiReconstruction,
+  CircleCollider2D,
+  classifyPiazzaPalazzoSlot,
+  ElderSeatAnchor,
+  makePolygonCollider,
+  PolygonCollider2D,
+  resolvePlayerCollision,
+} from './piazzaGaribaldiBuilder';
 
 export type ExploreMode = 'aerial' | 'street';
 
@@ -83,6 +88,17 @@ const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _colorA = new THREE.Color();
 const _colorB = new THREE.Color();
 const _dummy = new THREE.Object3D();
+
+// Scratch objects for zero-GC atmosphere updates
+const _atmoSunDir = new THREE.Vector3();
+const _atmoSunPos = new THREE.Vector3();
+const _atmoHorizon = new THREE.Color();
+const _atmoHaze = new THREE.Color();
+const _atmoTmp1 = new THREE.Color();
+const _atmoTmp2 = new THREE.Color();
+const _atmoSnapOut = { x: 0, z: 0 };
+const SHADOW_HALF_EXTENT = 240;
+const SHADOW_MAP_SIZE = 1024;
 
 function detectSoftwareWebGL(): boolean {
   const canvas = document.createElement('canvas');
@@ -534,105 +550,6 @@ function createPavingTexture(
   return { map: tex, normalMap };
 }
 
-/**
- * Iconic Piazza Garibaldi Riesi geometric paving:
- * Dark/medium grey basalt stone squares intersected by bold pale travertine
- * diagonal diamond & longitudinal framing bands (matching Google Street View photos).
- */
-function createPiazzaGaribaldiGeometricTexture(maxAnisotropy: number): THREE.CanvasTexture {
-  const size = 512;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d')!;
-
-  // Grey volcanic basalt tile base
-  ctx.fillStyle = '#7b7f84';
-  ctx.fillRect(0, 0, size, size);
-
-  const tile = 16;
-  for (let y = 0; y < size; y += tile) {
-    for (let x = 0; x < size; x += tile) {
-      const jitter = ((x * 7 + y * 13) % 19) - 9;
-      const v = 122 + jitter;
-      ctx.fillStyle = `rgb(${v}, ${v + 1}, ${v + 2})`;
-      ctx.fillRect(x + 1, y + 1, tile - 2, tile - 2);
-    }
-  }
-
-  // Pale cream-travertine inlaid geometric diamond & longitudinal stone bands
-  const drawStoneBand = (x1: number, y1: number, x2: number, y2: number, width: number) => {
-    ctx.strokeStyle = '#62666b';
-    ctx.lineWidth = width + 5;
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#dfd7c6';
-    ctx.lineWidth = width;
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
-
-    // Subtle stone slab joints across band
-    ctx.strokeStyle = 'rgba(130, 122, 108, 0.35)';
-    ctx.lineWidth = 1.5;
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const len = Math.hypot(dx, dy) || 1;
-    const nx = (-dy / len) * (width * 0.5);
-    const ny = (dx / len) * (width * 0.5);
-    const steps = Math.max(2, Math.floor(len / 28));
-    for (let s = 1; s < steps; s++) {
-      const t = s / steps;
-      const px = x1 + dx * t;
-      const py = y1 + dy * t;
-      ctx.beginPath();
-      ctx.moveTo(px - nx, py - ny);
-      ctx.lineTo(px + nx, py + ny);
-      ctx.stroke();
-    }
-  };
-
-  ctx.lineCap = 'square';
-  // Large crisscrossing diamonds + horizontal/vertical ribs across 512x512 repeating cell
-  drawStoneBand(0, 0, size, size, 28);
-  drawStoneBand(size, 0, 0, size, 28);
-  drawStoneBand(size * 0.5, 0, size, size * 0.5, 24);
-  drawStoneBand(0, size * 0.5, size * 0.5, size, 24);
-  drawStoneBand(size * 0.5, 0, 0, size * 0.5, 24);
-  drawStoneBand(size, size * 0.5, size * 0.5, size, 24);
-  drawStoneBand(0, size * 0.5, size, size * 0.5, 20);
-  drawStoneBand(size * 0.5, 0, size * 0.5, size, 20);
-
-  // Subtle center diamond medallion
-  ctx.fillStyle = '#e3dccb';
-  ctx.beginPath();
-  ctx.moveTo(size * 0.5, size * 0.5 - 32);
-  ctx.lineTo(size * 0.5 + 32, size * 0.5);
-  ctx.lineTo(size * 0.5, size * 0.5 + 32);
-  ctx.lineTo(size * 0.5 - 32, size * 0.5);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = '#8b8f94';
-  ctx.beginPath();
-  ctx.moveTo(size * 0.5, size * 0.5 - 18);
-  ctx.lineTo(size * 0.5 + 18, size * 0.5);
-  ctx.lineTo(size * 0.5, size * 0.5 + 18);
-  ctx.lineTo(size * 0.5 - 18, size * 0.5);
-  ctx.closePath();
-  ctx.fill();
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = maxAnisotropy;
-  return tex;
-}
-
 const SHOP_STORAGE_KEY = 'riesi3d_building_edits_v1';
 
 function pointInPolygonXZ(px: number, pz: number, pts: Array<{ x: number; z: number }>): boolean {
@@ -1050,9 +967,11 @@ export class RiesiWorldEngine {
   private fog!: THREE.FogExp2;
   private skyMat!: THREE.ShaderMaterial;
   private skyMesh!: THREE.Mesh;
-  private composer: EffectComposer | null = null;
-  private bloomPass: UnrealBloomPass | null = null;
-  private shopRectLights: THREE.RectAreaLight[] = [];
+  private vitrineMat: THREE.MeshStandardMaterial | null = null;
+  private lastAtmoHour = -999;
+  private lastAtmoFog = -1;
+  private lastAtmoTargetX = 1e9;
+  private lastAtmoTargetZ = 1e9;
 
   private buildingMaterials: THREE.MeshStandardMaterial[] = [];
   private buildingMeshes: THREE.Mesh[] = [];
@@ -1129,6 +1048,13 @@ export class RiesiWorldEngine {
   private prevPlayerX = 0;
   private prevPlayerZ = 0;
   private hasPrevPlayerPos = false;
+  private piazzaCustomBuildingIds = new Set<number>();
+  private playerPolyColliders: PolygonCollider2D[] = [];
+  private playerCircleColliders: CircleCollider2D[] = [];
+  private piazzaNightLights: THREE.PointLight[] = [];
+  private piazzaLampGlassMats: THREE.MeshStandardMaterial[] = [];
+  private piazzaWindowGlassMats: THREE.MeshStandardMaterial[] = [];
+  private piazzaElderSeatAnchors: ElderSeatAnchor[] = [];
 
   constructor(
     container: HTMLElement,
@@ -1142,9 +1068,6 @@ export class RiesiWorldEngine {
     this.callbacks = callbacks;
 
     this.isSoftwareGl = detectSoftwareWebGL();
-    if (!this.isSoftwareGl) {
-      RectAreaLightUniformsLib.init();
-    }
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
@@ -1152,7 +1075,7 @@ export class RiesiWorldEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
     const initW = container.clientWidth || window.innerWidth;
     const initH = container.clientHeight || window.innerHeight;
     this.renderer.setSize(initW, initH);
@@ -1191,6 +1114,16 @@ export class RiesiWorldEngine {
 
     this.piazzaAxisAngle = this.computePiazzaAxisAngle();
     this.loadBuildingEdits();
+
+    const cmCenter = this.osm.chiesaMadreCenter;
+    for (const b of this.osm.buildings) {
+      if (classifyPiazzaPalazzoSlot(b, pg, cmCenter)) {
+        this.piazzaCustomBuildingIds.add(b.id);
+      } else if (b.points.length >= 3) {
+        this.playerPolyColliders.push(makePolygonCollider(`town-bldg-${b.id}`, b.points));
+      }
+    }
+
     this.scene.add(
       this.groundFloorGroup,
       this.editHighlightGroup,
@@ -1201,6 +1134,25 @@ export class RiesiWorldEngine {
     this.buildSkyAndLights();
     this.buildTerrainAndMinieraTrabia();
     this.buildPlazasRoadsAndStairs();
+
+    const piazzaRecon = buildPiazzaGaribaldiReconstruction(
+      this.scene,
+      this.osm,
+      this.terrain,
+      this.computeChiesaMadrePose(),
+      this.isSoftwareGl,
+      this.renderer.capabilities.getMaxAnisotropy()
+    );
+    for (const id of piazzaRecon.hiddenBuildingIds) {
+      this.piazzaCustomBuildingIds.add(id);
+    }
+    this.playerPolyColliders.push(...piazzaRecon.polyColliders);
+    this.playerCircleColliders.push(...piazzaRecon.circleColliders);
+    this.piazzaNightLights = piazzaRecon.nightLights;
+    this.piazzaLampGlassMats = piazzaRecon.lampGlassMats;
+    this.piazzaWindowGlassMats = piazzaRecon.windowGlassMats;
+    this.piazzaElderSeatAnchors = piazzaRecon.elderSeatAnchors;
+
     this.buildBuildingsBalconiesAndShopSigns();
     this.rebuildGroundFloors();
     this.buildHistoricChurches();
@@ -1210,21 +1162,41 @@ export class RiesiWorldEngine {
     this.buildBelvedereAndDryStoneWalls();
     this.buildCountrysideOrchardsAndVineyards();
     this.buildCarsAndStreetSigns();
+
+    for (const pc of this.parkedCars) {
+      this.playerCircleColliders.push({
+        x: pc.x,
+        z: pc.z,
+        r: Math.min(2.0, pc.radius * 0.88),
+        kind: 'car',
+      });
+    }
+
     this.buildLandmarkPins();
 
     const userPrefs = loadWorldUserPrefs();
-    this.pedestrians = new PedestrianSystem(this.scene, this.terrain, this.osm, this.isSoftwareGl, {
-      onAmbientSpeech: (ev) => this.callbacks.onAmbientSpeech?.(ev),
-      onPlayerGreeting: (ev) => this.callbacks.onPlayerGreeting?.(ev),
-      onSimTimeLoaded: (hour, day) => {
-        this.sunHour = ((hour % 24) + 24) % 24;
-        this.simDay = Math.max(1, day);
-        this.updateAtmosphere();
-        this.traffic?.setSimHour(this.sunHour);
-        this.callbacks.onSimTimeChange?.(this.sunHour, this.simDay);
+    this.pedestrians = new PedestrianSystem(
+      this.scene,
+      this.terrain,
+      this.osm,
+      this.isSoftwareGl,
+      {
+        onAmbientSpeech: (ev) => this.callbacks.onAmbientSpeech?.(ev),
+        onPlayerGreeting: (ev) => this.callbacks.onPlayerGreeting?.(ev),
+        onSimTimeLoaded: (hour, day) => {
+          this.sunHour = ((hour % 24) + 24) % 24;
+          this.simDay = Math.max(1, day);
+          this.updateAtmosphere();
+          this.traffic?.setSimHour(this.sunHour);
+          this.callbacks.onSimTimeChange?.(this.sunHour, this.simDay);
+        },
+        onPlayerChatAutoEnded: () => this.callbacks.onPlayerChatAutoEnded?.(),
       },
-      onPlayerChatAutoEnded: () => this.callbacks.onPlayerChatAutoEnded?.(),
-    });
+      {
+        extraObstacles: piazzaRecon.circleColliders,
+        elderSeatAnchors: this.piazzaElderSeatAnchors,
+      }
+    );
     this.pedestrians.setLanguageMode(userPrefs.languageMode);
 
     this.traffic = new TrafficSystem(
@@ -1250,13 +1222,8 @@ export class RiesiWorldEngine {
     );
     this.traffic.setSimHour(this.sunHour);
 
-    this.updateAtmosphere();
+    this.updateAtmosphere(true);
     if (!this.isSoftwareGl) {
-      this.composer = new EffectComposer(this.renderer);
-      this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.22, 0.35, 0.92);
-      this.composer.addPass(this.bloomPass);
-      this.composer.addPass(new OutputPass());
       this.renderer.compile(this.scene, this.camera);
     }
 
@@ -1373,17 +1340,17 @@ export class RiesiWorldEngine {
 
     this.sunLight = new THREE.DirectionalLight('#fff3db', 2.4);
     this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
-    const d = 420;
+    this.sunLight.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
+    const d = SHADOW_HALF_EXTENT;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.camera.near = 20;
-    this.sunLight.shadow.camera.far = 1700;
-    this.sunLight.shadow.bias = -0.0001;
-    this.sunLight.shadow.normalBias = 0.02;
-    this.sunLight.shadow.radius = 2.6;
+    this.sunLight.shadow.camera.far = 1150;
+    this.sunLight.shadow.bias = -0.00025;
+    this.sunLight.shadow.normalBias = 0.03;
+    this.sunLight.shadow.radius = 1.6;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -1515,17 +1482,16 @@ export class RiesiWorldEngine {
     const basolatoTex = createPavingTexture('basolato', maxAniso);
     const cobbleTex = createPavingTexture('cobble', maxAniso);
     const piazzaTex = createPavingTexture('piazza', maxAniso);
-    const piazzaGaribaldiTex = createPiazzaGaribaldiGeometricTexture(maxAniso);
 
-    const piazzaGaribaldiGeos: THREE.BufferGeometry[] = [];
     const piazzaGeos: THREE.BufferGeometry[] = [];
     const parkGeos: THREE.BufferGeometry[] = [];
     const pg = this.osm.piazzaGaribaldiCenter;
-    const sinA = Math.sin(this.piazzaAxisAngle);
-    const cosA = Math.cos(this.piazzaAxisAngle);
-    let hasGaribaldiPolygon = false;
 
     for (const pl of this.osm.plazas) {
+      // Skip WAY 1310267563 (pedestrian Piazza plateau built with real 3D paving geometry)
+      if (pl.kind === 'piazza' && (pl.id === 1310267563 || Math.hypot(pl.center.x - pg.x, pl.center.z - pg.z) < 25)) {
+        continue;
+      }
       const shapePts: THREE.Vector2[] = [];
       for (const p of pl.points) {
         if (
@@ -1539,90 +1505,20 @@ export class RiesiWorldEngine {
       const g = new THREE.ShapeGeometry(new THREE.Shape(shapePts));
       g.rotateX(-Math.PI / 2);
 
-      const isGaribaldi =
-        pl.kind !== 'park' &&
+      const isGaribaldiOuterSquare =
+        pl.kind === 'square' &&
         (/garibaldi/i.test(pl.name || '') || Math.hypot(pl.center.x - pg.x, pl.center.z - pg.z) < 40);
-      if (isGaribaldi) hasGaribaldiPolygon = true;
 
       const pos = g.attributes.position;
-      const uvAttr = g.attributes.uv;
-      const yOff = pl.kind === 'park' ? 0.22 : isGaribaldi ? 0.36 : 0.32;
+      const yOff = pl.kind === 'park' ? 0.22 : isGaribaldiOuterSquare ? 0.25 : 0.32;
       for (let i = 0; i < pos.count; i++) {
         const wx = pos.getX(i);
         const wz = pos.getZ(i);
         pos.setY(i, this.terrain.getHeight(wx, wz) + yOff);
-        if (isGaribaldi && uvAttr) {
-          const dx = wx - pg.x;
-          const dz = wz - pg.z;
-          const along = dx * sinA + dz * cosA;
-          const across = dx * cosA - dz * sinA;
-          uvAttr.setXY(i, across * 0.095, along * 0.095);
-        }
       }
       g.computeVertexNormals();
       if (pl.kind === 'park') parkGeos.push(g);
-      else if (isGaribaldi) piazzaGaribaldiGeos.push(g);
       else piazzaGeos.push(g);
-    }
-
-    // Iconic oriented geometric island of Piazza Garibaldi (raised travertine curb + grey basalt & cream diamond inlay)
-    const islandW = 24;
-    const islandL = 48;
-    const pgIsland = new THREE.PlaneGeometry(islandW, islandL, 10, 18);
-    pgIsland.rotateX(-Math.PI / 2);
-    const pgPos = pgIsland.attributes.position;
-    const pgUv = pgIsland.attributes.uv;
-    for (let i = 0; i < pgPos.count; i++) {
-      const lx = pgPos.getX(i);
-      const lz = pgPos.getZ(i);
-      const wx = pg.x + lz * sinA + lx * cosA;
-      const wz = pg.z + lz * cosA - lx * sinA;
-      pgPos.setXYZ(i, wx, this.terrain.getHeight(wx, wz) + (hasGaribaldiPolygon ? 0.38 : 0.36), wz);
-      if (pgUv) {
-        pgUv.setXY(i, lx * 0.095, lz * 0.095);
-      }
-    }
-    pgIsland.computeVertexNormals();
-    piazzaGaribaldiGeos.push(pgIsland);
-
-    // Raised pale travertine curb frame around Piazza Garibaldi island
-    const curbBorderGeos: THREE.BufferGeometry[] = [];
-    const islandHalfW = islandW * 0.5;
-    const islandHalfL = islandL * 0.5;
-    const borderSegments: Array<[number, number, number, number]> = [
-      [-islandHalfL, -islandHalfW, islandHalfL, -islandHalfW],
-      [islandHalfL, -islandHalfW, islandHalfL, islandHalfW],
-      [islandHalfL, islandHalfW, -islandHalfL, islandHalfW],
-      [-islandHalfL, islandHalfW, -islandHalfL, -islandHalfW],
-    ];
-    for (const [a0, c0, a1, c1] of borderSegments) {
-      const p0 = this.piazzaLocal(a0, c0);
-      const p1 = this.piazzaLocal(a1, c1);
-      const segLen = Math.hypot(p1.x - p0.x, p1.z - p0.z);
-      const segGeo = new THREE.BoxGeometry(0.48, 0.16, segLen + 0.48);
-      const mx = (p0.x + p1.x) * 0.5;
-      const mz = (p0.z + p1.z) * 0.5;
-      segGeo.rotateY(Math.atan2(p1.x - p0.x, p1.z - p0.z));
-      segGeo.translate(mx, this.terrain.getHeight(mx, mz) + 0.34, mz);
-      curbBorderGeos.push(segGeo);
-    }
-
-    const mergedPg = safeMerge(piazzaGaribaldiGeos);
-    if (mergedPg) {
-      const mat = new THREE.MeshStandardMaterial({
-        map: piazzaGaribaldiTex,
-        normalMap: piazzaTex.normalMap,
-        normalScale: new THREE.Vector2(0.42, 0.42),
-        color: '#f2efe9',
-        roughness: 0.68,
-        side: THREE.DoubleSide,
-        polygonOffset: true,
-        polygonOffsetFactor: -4,
-        polygonOffsetUnits: -4,
-      });
-      const mesh = new THREE.Mesh(mergedPg, mat);
-      mesh.receiveShadow = !this.isSoftwareGl;
-      this.scene.add(mesh);
     }
 
     const mergedPiazza = safeMerge(piazzaGeos);
@@ -1670,7 +1566,7 @@ export class RiesiWorldEngine {
       residential: [],
       service: [],
     };
-    const curbGeos: THREE.BufferGeometry[] = [...curbBorderGeos];
+    const curbGeos: THREE.BufferGeometry[] = [];
     const crosswalkSpots: Array<{ x: number; z: number; angle: number; width: number }> = [];
     const parkingStripes: Array<{ x: number; z: number; angle: number; blue: boolean }> = [];
     const stairSteps: Array<{ x: number; y: number; z: number; angle: number; width: number }> = [];
@@ -1834,41 +1730,6 @@ export class RiesiWorldEngine {
       this.scene.add(curbMesh);
     }
 
-    // Yellow zig-zag / diagonal bus stop markings in front of Chiesa Madre (Photo 3 & 7)
-    const yellowLineMat = new THREE.MeshStandardMaterial({
-      color: '#eab308',
-      roughness: 0.72,
-      side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -5,
-    });
-    const busZigGeo = new THREE.PlaneGeometry(0.18, 2.2);
-    busZigGeo.rotateX(-Math.PI / 2);
-    const busZigInst = new THREE.InstancedMesh(busZigGeo, yellowLineMat, 8);
-    const cmPose = this.computeChiesaMadrePose();
-    const cmNx = Math.sin(cmPose.rotY);
-    const cmNz = Math.cos(cmPose.rotY);
-    const cmTx = -cmNz;
-    const cmTz = cmNx;
-    for (let i = 0; i < 8; i++) {
-      const alongOff = -4.5 + i * 1.45;
-      const pos = this.osm.chiesaMadreFootprint
-        ? {
-            x: cmPose.frontMid.x + cmNx * 3.8 + cmTx * alongOff,
-            z: cmPose.frontMid.z + cmNz * 3.8 + cmTz * alongOff,
-          }
-        : this.piazzaLocal(2 + i * 1.45, -14.8);
-      const slope = this.terrain.getSlopeAngle(pos.x, pos.z);
-      _dummy.position.set(pos.x, this.terrain.getHeight(pos.x, pos.z) + 0.34, pos.z);
-      _dummy.rotation.set(-slope.dz * 0.6, cmPose.rotY - Math.PI * 0.5 + (i % 2 === 0 ? 0.65 : -0.65), slope.dx * 0.6);
-      _dummy.scale.setScalar(1);
-      _dummy.updateMatrix();
-      busZigInst.setMatrixAt(i, _dummy.matrix);
-    }
-    busZigInst.instanceMatrix.needsUpdate = true;
-    busZigInst.computeBoundingSphere();
-    this.scene.add(busZigInst);
-
     // Stone staircases (scalinate in pietra)
     if (stairSteps.length > 0) {
       const stepGeo = new THREE.BoxGeometry(1, 0.28, 0.65);
@@ -2021,8 +1882,8 @@ export class RiesiWorldEngine {
     const windowSpots: Array<{ x: number; y: number; z: number; angle: number; shutterColor: string }> = [];
 
     for (const b of this.osm.buildings) {
-      // Chiesa Madre is rendered as an authentic detailed ashlar monument in buildHistoricChurches()
-      if (b.style === 'chiesa-madre') continue;
+      // Chiesa Madre and surrounding Piazza Garibaldi palazzi are built authentically in piazzaGaribaldiBuilder.ts
+      if (b.style === 'chiesa-madre' || this.piazzaCustomBuildingIds.has(b.id)) continue;
 
       const edit = this.buildingEdits.get(b.id);
       const effHeight = edit?.height && edit.height >= 3 ? edit.height : b.height;
@@ -2079,7 +1940,7 @@ export class RiesiWorldEngine {
         bevelEnabled: true,
         bevelThickness: effStyle === 'church' ? 1.8 : 1.15,
         bevelSize: -0.65,
-        bevelSegments: 2,
+        bevelSegments: 1,
         curveSegments: 1,
       });
       rawRoofGeo.rotateX(-Math.PI / 2);
@@ -2344,7 +2205,6 @@ export class RiesiWorldEngine {
         mergedRidges,
         new THREE.MeshStandardMaterial({ color: '#9c4b2f', roughness: 0.78 })
       );
-      ridgeMesh.castShadow = !this.isSoftwareGl;
       this.scene.add(ridgeMesh);
     }
 
@@ -2416,7 +2276,6 @@ export class RiesiWorldEngine {
 
       const slabs = new THREE.InstancedMesh(slabGeo, slabMat, balconySpots.length);
       const rails = new THREE.InstancedMesh(railGeo, railMat, balconySpots.length);
-      slabs.castShadow = !this.isSoftwareGl;
 
       for (let i = 0; i < balconySpots.length; i++) {
         const bs = balconySpots[i];
@@ -2460,8 +2319,6 @@ export class RiesiWorldEngine {
 
       const winFramesInst = new THREE.InstancedMesh(winFrameGeo, winFrameMat, windowSpots.length);
       const shuttersInst = new THREE.InstancedMesh(shutterGeo, shutterMat, windowSpots.length);
-      winFramesInst.castShadow = !this.isSoftwareGl;
-      shuttersInst.castShadow = !this.isSoftwareGl;
 
       for (let i = 0; i < windowSpots.length; i++) {
         const ws = windowSpots[i];
@@ -2646,7 +2503,7 @@ export class RiesiWorldEngine {
       bevelEnabled: true,
       bevelThickness: 1.15,
       bevelSize: -0.65,
-      bevelSegments: 2,
+      bevelSegments: 1,
       curveSegments: 1,
     });
     roofGeo.rotateX(-Math.PI / 2);
@@ -2949,11 +2806,7 @@ export class RiesiWorldEngine {
   }
 
   private rebuildGroundFloors() {
-    for (const rl of this.shopRectLights) {
-      this.scene.remove(rl);
-      rl.dispose();
-    }
-    this.shopRectLights = [];
+    this.vitrineMat = null;
 
     while (this.groundFloorGroup.children.length > 0) {
       const obj = this.groundFloorGroup.children[0];
@@ -2981,7 +2834,14 @@ export class RiesiWorldEngine {
     }> = [];
 
     for (const b of this.osm.buildings) {
-      if (b.style === 'chiesa-madre' || b.style === 'church' || b.style === 'municipio') continue;
+      if (
+        b.style === 'chiesa-madre' ||
+        b.style === 'church' ||
+        b.style === 'municipio' ||
+        this.piazzaCustomBuildingIds.has(b.id)
+      ) {
+        continue;
+      }
       const activeShop = this.getActiveShopForBuilding(b);
       const pose = this.getEdgePose(b, activeShop?.edgeIdx);
       if (!pose) continue;
@@ -3062,6 +2922,7 @@ export class RiesiWorldEngine {
         roughness: 0.25,
         metalness: 0.4,
       });
+      this.vitrineMat = vitrineMat;
       const awningGeo = new THREE.BoxGeometry(3.6, 0.18, 1.35);
       awningGeo.rotateX(0.28);
       awningGeo.translate(0, 2.75, 0.56);
@@ -3080,7 +2941,6 @@ export class RiesiWorldEngine {
       const vitrines = new THREE.InstancedMesh(vitrineGeo, vitrineMat, realShops.length);
       const awnings = new THREE.InstancedMesh(awningGeo, awningMat, realShops.length);
 
-      const pg = this.osm.piazzaGaribaldiCenter;
       const darkFurnMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.55 });
       const tableSpots: Array<{ x: number; y: number; z: number }> = [];
 
@@ -3109,18 +2969,12 @@ export class RiesiWorldEngine {
         this.groundFloorGroup.add(signMesh);
 
         if (rs.shop.kind === 'bar') {
-          const isNaifPiazza =
-            /naif/i.test(rs.shop.name) && Math.hypot(rs.x - pg.x, rs.z - pg.z) < 42;
-          if (isNaifPiazza) {
-            this.buildBarNaifPergola(maxAniso);
-          } else {
-            const tx = -rs.nz;
-            const tz = rs.nx;
-            for (const off of [-0.95, 0.95]) {
-              const dx = rs.x + rs.nx * 1.45 + tx * off;
-              const dz = rs.z + rs.nz * 1.45 + tz * off;
-              tableSpots.push({ x: dx, y: this.terrain.getHeight(dx, dz) + 0.24, z: dz });
-            }
+          const tx = -rs.nz;
+          const tz = rs.nx;
+          for (const off of [-0.95, 0.95]) {
+            const dx = rs.x + rs.nx * 1.45 + tx * off;
+            const dz = rs.z + rs.nz * 1.45 + tz * off;
+            tableSpots.push({ x: dx, y: this.terrain.getHeight(dx, dz) + 0.24, z: dz });
           }
         }
       }
@@ -3131,23 +2985,6 @@ export class RiesiWorldEngine {
       vitrines.computeBoundingSphere();
       awnings.computeBoundingSphere();
       this.groundFloorGroup.add(vitrines, awnings);
-
-      // Warm RectAreaLights on main shopfront vitrines (Corso Vittorio Emanuele & Piazza Garibaldi)
-      if (!this.isSoftwareGl) {
-        const sortedShops = [...realShops].sort(
-          (a, b) => Math.hypot(a.x - pg.x, a.z - pg.z) - Math.hypot(b.x - pg.x, b.z - pg.z)
-        );
-        const maxLights = Math.min(14, sortedShops.length);
-        for (let i = 0; i < maxLights; i++) {
-          const rs = sortedShops[i];
-          const rectLight = new THREE.RectAreaLight('#ffba66', 0.35, 3.2, 2.1);
-          rectLight.position.set(rs.x + rs.nx * 0.62, rs.y + 1.65, rs.z + rs.nz * 0.62);
-          rectLight.lookAt(rs.x + rs.nx * 6, rs.y + 1.0, rs.z + rs.nz * 6);
-          this.scene.add(rectLight);
-          this.shopRectLights.push(rectLight);
-        }
-        this.syncShopLightsIntensity();
-      }
 
       if (tableSpots.length > 0) {
         const tblTop = new THREE.CylinderGeometry(0.42, 0.42, 0.05, 8);
@@ -3171,280 +3008,18 @@ export class RiesiWorldEngine {
     }
   }
 
-  private buildBarNaifPergola(maxAnisotropy: number) {
-    const naifPos = this.piazzaLocal(-12, 10.6);
-    const naifGroup = new THREE.Group();
-    naifGroup.position.set(naifPos.x, this.terrain.getHeight(naifPos.x, naifPos.z) + 0.36, naifPos.z);
-    naifGroup.rotation.y = this.piazzaAxisAngle;
-
-    const whiteSteelMat = new THREE.MeshStandardMaterial({ color: '#f4f4f5', roughness: 0.45, metalness: 0.25 });
-    const canopyMat = new THREE.MeshStandardMaterial({ color: '#f9f8f4', roughness: 0.72 });
-    const darkFurnMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.55 });
-    const terracottaAccentMat = new THREE.MeshStandardMaterial({ color: '#a54a36', roughness: 0.8 });
-
-    const pergolaRoof = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.18, 11.4), canopyMat);
-    pergolaRoof.position.set(0, 3.05, 0);
-    pergolaRoof.rotation.z = 0.05;
-    pergolaRoof.castShadow = !this.isSoftwareGl;
-    naifGroup.add(pergolaRoof);
-
-    for (const px of [-2.35, 2.35]) {
-      for (const pz of [-5.2, 0, 5.2]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 3.05, 0.12), whiteSteelMat);
-        post.position.set(px, 1.52, pz);
-        naifGroup.add(post);
-      }
-    }
-
-    for (const tz of [-3.6, -1.2, 1.2, 3.6]) {
-      for (const tx of [-1.0, 0.9]) {
-        const tbl = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.05, 8), darkFurnMat);
-        tbl.position.set(tx, 0.78, tz);
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.14, 0.78, 6), darkFurnMat);
-        leg.position.set(tx, 0.39, tz);
-        naifGroup.add(tbl, leg);
-      }
-    }
-
-    const naifCorner = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.3, 6.2), terracottaAccentMat);
-    naifCorner.position.set(3.2, 1.65, -2.6);
-    const naifSign = new THREE.Mesh(
-      new THREE.BoxGeometry(0.14, 0.65, 2.8),
-      new THREE.MeshStandardMaterial({ map: createShopSignTexture('Naif', 'NAIF', maxAnisotropy), roughness: 0.4 })
-    );
-    naifSign.position.set(2.9, 3.25, -1.8);
-    naifGroup.add(naifCorner, naifSign);
-
-    const binMat = new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.72 });
-    for (const bz of [-4.9, -5.6]) {
-      const bin = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.85, 0.48), binMat);
-      bin.position.set(2.55, 0.425, bz);
-      naifGroup.add(bin);
-    }
-    this.groundFloorGroup.add(naifGroup);
-  }
-
   private buildChurchMonument(
     pos: { x: number; z: number },
     lookAtPos: { x: number; z: number },
     scale: number,
     towerSide: number,
-    hasDomedSpire: boolean,
-    isChiesaMadre = false
+    hasDomedSpire: boolean
   ) {
-    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
-    const cmPose = isChiesaMadre ? this.computeChiesaMadrePose() : null;
-    const placePos = cmPose ? cmPose.anchorPos : pos;
-    const groundY = this.terrain.getHeight(placePos.x, placePos.z);
+    const groundY = this.terrain.getHeight(pos.x, pos.z);
     const group = new THREE.Group();
-    group.position.set(placePos.x, groundY, placePos.z);
-    group.rotation.y = cmPose
-      ? cmPose.rotY
-      : Math.atan2(lookAtPos.x - placePos.x, lookAtPos.z - placePos.z);
+    group.position.set(pos.x, groundY, pos.z);
+    group.rotation.y = Math.atan2(lookAtPos.x - pos.x, lookAtPos.z - pos.z);
     group.scale.setScalar(scale);
-
-    if (isChiesaMadre) {
-      // Authentic Chiesa Madre (Maria SS. della Catena) aligned flush with Piazza Garibaldi's west edge:
-      // Warm honey sandstone ashlar blocks, flat classical horizontal cornice, rectangular upper window,
-      // carved coat-of-arms (stemma), arched wood double doors, 3 crisp marble steps,
-      // flanking ribbed stone planters with dwarf fan palms, glass floor uplights, and terracotta bell tower
-      const ashlarTex = createFacadeTextures('ashlar-stone', maxAniso);
-      const ashlarMat = new THREE.MeshStandardMaterial({
-        map: ashlarTex.map,
-        normalMap: ashlarTex.normalMap,
-        normalScale: new THREE.Vector2(1.05, 1.05),
-        roughnessMap: ashlarTex.roughnessMap,
-        color: '#eadbc2',
-        roughness: 0.96,
-      });
-      const trimMat = new THREE.MeshStandardMaterial({ color: '#dccab0', roughness: 0.72 });
-      const marbleMat = new THREE.MeshStandardMaterial({ color: '#f1efe9', roughness: 0.45 });
-      const woodMat = new THREE.MeshStandardMaterial({ color: '#462a18', roughness: 0.74 });
-      const brickTowerMat = new THREE.MeshStandardMaterial({ color: '#b75d45', roughness: 0.8 });
-      const ironMat = new THREE.MeshStandardMaterial({ color: '#1b1d20', roughness: 0.45, metalness: 0.78 });
-      const palmLeafMat = new THREE.MeshStandardMaterial({ color: '#4d7c3f', roughness: 0.76 });
-
-      // Main church nave volume behind facade
-      const nave = new THREE.Mesh(new THREE.BoxGeometry(13.8, 15.2, 20), ashlarMat);
-      nave.position.set(0, 7.6, -4.4);
-      nave.castShadow = !this.isSoftwareGl;
-      nave.receiveShadow = !this.isSoftwareGl;
-      group.add(nave);
-
-      // Tall ashlar sandstone facade screen (front face at z = +6.9)
-      const facade = new THREE.Mesh(new THREE.BoxGeometry(14.4, 16.8, 2.2), ashlarMat);
-      facade.position.set(0, 8.4, 5.8);
-      facade.castShadow = !this.isSoftwareGl;
-      facade.receiveShadow = !this.isSoftwareGl;
-      group.add(facade);
-
-      // Flat horizontal moulded entablature + dentil cornice (no triangular pediment!)
-      const lowerBand = new THREE.Mesh(new THREE.BoxGeometry(14.7, 0.42, 2.42), trimMat);
-      lowerBand.position.set(0, 7.8, 5.85);
-      const topCornice = new THREE.Mesh(new THREE.BoxGeometry(15.1, 0.95, 2.65), trimMat);
-      topCornice.position.set(0, 16.65, 5.9);
-      const atticCrest = new THREE.Mesh(new THREE.BoxGeometry(5.8, 1.35, 1.4), trimMat);
-      atticCrest.position.set(0, 17.7, 5.75);
-      const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.8, 0.22), ironMat);
-      crossV.position.set(0, 19.2, 5.8);
-      const crossH = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.2, 0.2), ironMat);
-      crossH.position.set(0, 19.5, 5.8);
-      group.add(lowerBand, topCornice, atticCrest, crossV, crossH);
-
-      // 4 Sandstone vertical pilasters + 2 low entrance pedestals (Photo 3 & 7)
-      for (const px of [-6.1, -2.2, 2.2, 6.1]) {
-        const pil = new THREE.Mesh(new THREE.BoxGeometry(0.88, 15.8, 0.48), trimMat);
-        pil.position.set(px, 8.0, 6.85);
-        group.add(pil);
-      }
-      for (const px of [-2.2, 2.2]) {
-        const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.24, 1.75, 0.88), trimMat);
-        plinth.position.set(px, 0.9, 7.05);
-        const plinthCap = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.22, 1.04), trimMat);
-        plinthCap.position.set(px, 1.85, 7.05);
-        group.add(plinth, plinthCap);
-      }
-
-      // Tall arched portal with moulded sandstone architrave & recessed dark carved wooden doors
-      const portalLintel = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.52, 0.72), trimMat);
-      portalLintel.position.set(0, 6.75, 6.85);
-      const portalArch = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.78, 1.78, 0.52, 18, 1, false, 0, Math.PI),
-        trimMat
-      );
-      portalArch.rotation.set(Math.PI / 2, 0, Math.PI / 2);
-      portalArch.position.set(0, 4.7, 6.85);
-      const doorBase = new THREE.Mesh(new THREE.BoxGeometry(2.8, 4.3, 0.42), woodMat);
-      doorBase.position.set(0, 2.85, 6.82);
-      const doorArch = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.4, 1.4, 0.42, 16, 1, false, 0, Math.PI),
-        woodMat
-      );
-      doorArch.rotation.set(Math.PI / 2, 0, Math.PI / 2);
-      doorArch.position.set(0, 4.7, 6.82);
-      group.add(portalLintel, portalArch, doorBase, doorArch);
-
-      // Carved stone coat-of-arms (stemma) + rectangular stone-framed upper window (Photo 3)
-      const stemma = new THREE.Mesh(new THREE.BoxGeometry(1.25, 1.55, 0.35), trimMat);
-      stemma.position.set(0, 8.85, 6.95);
-      const winFrame = new THREE.Mesh(new THREE.BoxGeometry(2.4, 3.0, 0.45), trimMat);
-      winFrame.position.set(0, 12.1, 6.88);
-      const winGlass = new THREE.Mesh(
-        new THREE.BoxGeometry(1.6, 2.2, 0.5),
-        new THREE.MeshStandardMaterial({ color: '#1e2733', roughness: 0.25, metalness: 0.4 })
-      );
-      winGlass.position.set(0, 12.1, 6.9);
-      group.add(stemma, winFrame, winGlass);
-
-      // 3 Crisp white marble entrance steps + compact pale stone sidewalk apron
-      const sidewalk = new THREE.Mesh(new THREE.BoxGeometry(16.0, 0.26, 2.5), trimMat);
-      sidewalk.position.set(0, 0.14, 8.05);
-      sidewalk.receiveShadow = !this.isSoftwareGl;
-      group.add(sidewalk);
-
-      for (let s = 0; s < 3; s++) {
-        const step = new THREE.Mesh(new THREE.BoxGeometry(4.2 - s * 0.25, 0.2, 1.15 - s * 0.28), marbleMat);
-        step.position.set(0, 0.3 + s * 0.19, 7.45 - s * 0.24);
-        step.receiveShadow = true;
-        group.add(step);
-      }
-
-      // Recessed square glass floor uplights + 2 round ribbed stone planters with dwarf fan palms (Photo 7)
-      const uplightMat = new THREE.MeshStandardMaterial({
-        color: '#99d5e8',
-        emissive: '#38bdf8',
-        emissiveIntensity: 0.25,
-        roughness: 0.15,
-      });
-      for (const ux of [-4.6, -2.8, 2.8, 4.6]) {
-        const up = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.04, 0.42), uplightMat);
-        up.position.set(ux, 0.28, 8.2);
-        group.add(up);
-      }
-      for (const px of [-2.55, 2.55]) {
-        const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.42, 0.65, 12), trimMat);
-        pot.position.set(px, 0.58, 7.95);
-        const potBand = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 0.08, 12), ironMat);
-        potBand.position.set(px, 0.7, 7.95);
-        group.add(pot, potBand);
-        for (let f = 0; f < 6; f++) {
-          const frond = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.82, 5), palmLeafMat);
-          const a = (f / 6) * Math.PI * 2;
-          frond.position.set(px + Math.cos(a) * 0.22, 1.12, 7.95 + Math.sin(a) * 0.22);
-          frond.rotation.set(Math.sin(a) * 0.65, 0, -Math.cos(a) * 0.65);
-          group.add(frond);
-        }
-      }
-
-      // "fermata bus" pole sign on left edge of Chiesa Madre sidewalk (Photo 7)
-      const busPole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 2.4, 6), ironMat);
-      busPole.position.set(-5.2, 1.45, 8.85);
-      const busSign = new THREE.Mesh(
-        new THREE.BoxGeometry(0.52, 0.52, 0.04),
-        new THREE.MeshStandardMaterial({ map: createSignTexture('busstop'), roughness: 0.45 })
-      );
-      busSign.position.set(-5.2, 2.45, 8.85);
-      group.add(busPole, busSign);
-
-      // Terracotta-brick Left Bell Tower (Campanile) with circular clock & open metal belfry (Photo 2 & 3)
-      const tx = -5.8;
-      const tz = 2.6;
-      const towerShaft = new THREE.Mesh(new THREE.BoxGeometry(4.0, 21.8, 4.0), brickTowerMat);
-      towerShaft.position.set(tx, 10.9, tz);
-      towerShaft.castShadow = !this.isSoftwareGl;
-      group.add(towerShaft);
-
-      // Corner pale stone quoins & tower cornices
-      const towerCap = new THREE.Mesh(new THREE.BoxGeometry(4.45, 0.58, 4.45), trimMat);
-      towerCap.position.set(tx, 21.8, tz);
-      const towerMidCap = new THREE.Mesh(new THREE.BoxGeometry(4.3, 0.42, 4.3), trimMat);
-      towerMidCap.position.set(tx, 16.5, tz);
-      group.add(towerCap, towerMidCap);
-
-      // Circular white clock face with dark rim & hands facing Piazza Garibaldi
-      const clockRim = new THREE.Mesh(new THREE.CylinderGeometry(1.02, 1.02, 0.2, 18), ironMat);
-      clockRim.rotation.x = Math.PI / 2;
-      clockRim.position.set(tx, 18.6, tz + 2.04);
-      const clockFace = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.9, 0.9, 0.24, 18),
-        new THREE.MeshStandardMaterial({ color: '#fafaf9', roughness: 0.35 })
-      );
-      clockFace.rotation.x = Math.PI / 2;
-      clockFace.position.set(tx, 18.6, tz + 2.05);
-      const handH = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.52, 0.04), ironMat);
-      handH.position.set(tx, 18.78, tz + 2.19);
-      const handM = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.07, 0.04), ironMat);
-      handM.position.set(tx + 0.24, 18.6, tz + 2.19);
-      group.add(clockRim, clockFace, handH, handM);
-
-      // Open iron belfry cage (campaniletto metallico) + bronze bell + cross finial on top of tower
-      for (const [cx, cz] of [
-        [-1.1, -1.1],
-        [1.1, -1.1],
-        [-1.1, 1.1],
-        [1.1, 1.1],
-      ]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 3.2, 0.14), ironMat);
-        post.position.set(tx + cx, 23.6, tz + cz);
-        group.add(post);
-      }
-      const belfryTop = new THREE.Mesh(new THREE.ConeGeometry(1.75, 1.2, 4), ironMat);
-      belfryTop.rotation.y = Math.PI / 4;
-      belfryTop.position.set(tx, 25.7, tz);
-      const bell = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.32, 0.58, 0.85, 10),
-        new THREE.MeshStandardMaterial({ color: '#785a3a', roughness: 0.4, metalness: 0.72 })
-      );
-      bell.position.set(tx, 23.8, tz);
-      const towerCrossV = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.4, 0.12), ironMat);
-      towerCrossV.position.set(tx, 26.8, tz);
-      const towerCrossH = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.12, 0.12), ironMat);
-      towerCrossH.position.set(tx, 27.1, tz);
-      group.add(belfryTop, bell, towerCrossV, towerCrossH);
-
-      this.scene.add(group);
-      return;
-    }
 
     const stoneMat = new THREE.MeshStandardMaterial({ color: '#efe3cd', roughness: 0.74 });
     const trimMat = new THREE.MeshStandardMaterial({ color: '#dccab0', roughness: 0.68 });
@@ -3537,12 +3112,11 @@ export class RiesiWorldEngine {
 
   private buildHistoricChurches() {
     const pg = this.osm.piazzaGaribaldiCenter;
-    // 1. Chiesa Madre (Maria SS. della Catena) on west side facing ESE across Piazza Garibaldi
-    this.buildChurchMonument(this.osm.chiesaMadreCenter, pg, 1.0, -1, false, true);
-    // 2. Chiesa del Santissimo Crocifisso
-    this.buildChurchMonument(this.osm.crocifissoCenter, pg, 0.85, -1, true, false);
-    // 3. Chiesa di San Giovanni Bosco (Oratorio Salesiano)
-    this.buildChurchMonument(this.osm.sanGiovanniBoscoCenter, pg, 0.9, 1, false, false);
+    // Chiesa Madre is built faithfully by piazzaGaribaldiBuilder.ts
+    // 1. Chiesa del Santissimo Crocifisso
+    this.buildChurchMonument(this.osm.crocifissoCenter, pg, 0.85, -1, true);
+    // 2. Chiesa di San Giovanni Bosco (Oratorio Salesiano)
+    this.buildChurchMonument(this.osm.sanGiovanniBoscoCenter, pg, 0.9, 1, false);
   }
 
   private buildMunicipioPalazzo() {
@@ -3658,258 +3232,7 @@ export class RiesiWorldEngine {
   }
 
   private buildPiazzaGaribaldiFurniture() {
-    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
-
-    // 1. Modern pale travertine slab benches with cream block pedestals (Photos 2 & 4)
-    const benchSlab = new THREE.BoxGeometry(2.15, 0.16, 0.62);
-    benchSlab.translate(0, 0.46, 0);
-    const benchFootL = new THREE.BoxGeometry(0.28, 0.38, 0.56);
-    benchFootL.translate(-0.72, 0.19, 0);
-    const benchFootR = new THREE.BoxGeometry(0.28, 0.38, 0.56);
-    benchFootR.translate(0.72, 0.19, 0);
-    const benchGeo = safeMerge([benchSlab, benchFootL, benchFootR])!;
-    const benchMat = new THREE.MeshStandardMaterial({ color: '#dfd6c5', roughness: 0.7 });
-
-    const benchLocalCoords: Array<[number, number, number]> = [
-      [-17, -7.8, Math.PI * 0.5],
-      [-11, -7.8, Math.PI * 0.5],
-      [-5, -7.8, Math.PI * 0.5],
-      [1, -7.8, Math.PI * 0.5],
-      [7, -7.8, Math.PI * 0.5],
-      [13, -7.8, Math.PI * 0.5],
-      [-17, 7.6, -Math.PI * 0.5],
-      [-7, 7.6, -Math.PI * 0.5],
-      [3, 7.6, -Math.PI * 0.5],
-      [12, 7.6, -Math.PI * 0.5],
-      [18, 7.6, -Math.PI * 0.5],
-      [20, 0, 0],
-    ];
-    const benchInst = new THREE.InstancedMesh(benchGeo, benchMat, benchLocalCoords.length);
-    benchInst.castShadow = !this.isSoftwareGl;
-    benchInst.receiveShadow = !this.isSoftwareGl;
-    for (let i = 0; i < benchLocalCoords.length; i++) {
-      const [along, across, rot] = benchLocalCoords[i];
-      const p = this.piazzaLocal(along, across);
-      _dummy.position.set(p.x, this.terrain.getHeight(p.x, p.z) + 0.36, p.z);
-      _dummy.rotation.set(0, this.piazzaAxisAngle + rot, 0);
-      _dummy.scale.setScalar(1);
-      _dummy.updateMatrix();
-      benchInst.setMatrixAt(i, _dummy.matrix);
-    }
-    benchInst.instanceMatrix.needsUpdate = true;
-    benchInst.computeBoundingSphere();
-    this.scene.add(benchInst);
-
-    // 2. Square concrete planters with compact ornamental citrus/ficus trees (Photos 1 & 4)
-    const planterCoords: Array<[number, number]> = [
-      [-14, -8.2],
-      [-2, -8.2],
-      [10, -8.2],
-      [18, -8.2],
-      [-14, 8.0],
-      [-1, 8.0],
-      [9, 8.0],
-      [17, 8.0],
-    ];
-    const planterBoxGeo = new THREE.BoxGeometry(1.18, 0.85, 1.18);
-    planterBoxGeo.translate(0, 0.425, 0);
-    const planterRimGeo = new THREE.BoxGeometry(1.26, 0.1, 1.26);
-    planterRimGeo.translate(0, 0.86, 0);
-    const planterMergedGeo = safeMerge([planterBoxGeo, planterRimGeo])!;
-    const planterInst = new THREE.InstancedMesh(
-      planterMergedGeo,
-      new THREE.MeshStandardMaterial({ color: '#9ca0a4', roughness: 0.82 }),
-      planterCoords.length
-    );
-
-    const citrusTrunkGeo = new THREE.CylinderGeometry(0.06, 0.08, 1.45, 6);
-    citrusTrunkGeo.translate(0, 1.45, 0);
-    const citrusCrownA = new THREE.DodecahedronGeometry(0.88, 0);
-    citrusCrownA.translate(0, 2.35, 0);
-    const citrusCrownB = new THREE.DodecahedronGeometry(0.55, 0);
-    citrusCrownB.translate(0.32, 2.65, -0.2);
-    const citrusCrownGeo = safeMerge([citrusCrownA, citrusCrownB])!;
-
-    const trunkInst = new THREE.InstancedMesh(
-      citrusTrunkGeo,
-      new THREE.MeshStandardMaterial({ color: '#5c4331', roughness: 0.9 }),
-      planterCoords.length
-    );
-    const crownInst = new THREE.InstancedMesh(
-      citrusCrownGeo,
-      new THREE.MeshStandardMaterial({ color: '#5b8a36', roughness: 0.78 }),
-      planterCoords.length
-    );
-    planterInst.castShadow = !this.isSoftwareGl;
-    crownInst.castShadow = !this.isSoftwareGl;
-
-    for (let i = 0; i < planterCoords.length; i++) {
-      const [along, across] = planterCoords[i];
-      const p = this.piazzaLocal(along, across);
-      _dummy.position.set(p.x, this.terrain.getHeight(p.x, p.z) + 0.36, p.z);
-      _dummy.rotation.set(0, this.piazzaAxisAngle + i * 0.7, 0);
-      _dummy.scale.setScalar(1);
-      _dummy.updateMatrix();
-      planterInst.setMatrixAt(i, _dummy.matrix);
-      trunkInst.setMatrixAt(i, _dummy.matrix);
-      crownInst.setMatrixAt(i, _dummy.matrix);
-    }
-    planterInst.instanceMatrix.needsUpdate = true;
-    trunkInst.instanceMatrix.needsUpdate = true;
-    crownInst.instanceMatrix.needsUpdate = true;
-    planterInst.computeBoundingSphere();
-    trunkInst.computeBoundingSphere();
-    crownInst.computeBoundingSphere();
-    this.scene.add(planterInst, trunkInst, crownInst);
-
-    // 3. Carved cream limestone totem / drinking fountain with 3 dark niches (Photos 1 & 4)
-    const totemPos = this.piazzaLocal(4, -7.2);
-    const totemGroup = new THREE.Group();
-    totemGroup.position.set(totemPos.x, this.terrain.getHeight(totemPos.x, totemPos.z) + 0.36, totemPos.z);
-    totemGroup.rotation.y = this.piazzaAxisAngle + Math.PI * 0.5;
-    const totemStoneMat = new THREE.MeshStandardMaterial({ color: '#ddd2bf', roughness: 0.74 });
-    const nicheMat = new THREE.MeshStandardMaterial({ color: '#443d35', roughness: 0.85 });
-    const totemBody = new THREE.Mesh(new THREE.BoxGeometry(0.58, 2.25, 0.56), totemStoneMat);
-    totemBody.position.y = 1.125;
-    totemBody.castShadow = !this.isSoftwareGl;
-    totemGroup.add(totemBody);
-    for (const ny of [0.75, 1.32, 1.85]) {
-      const niche = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.14), nicheMat);
-      niche.position.set(0, ny, 0.24);
-      totemGroup.add(niche);
-    }
-    this.scene.add(totemGroup);
-
-    // 4. Cylindrical anthracite grooved bollards along pedestrian perimeter curb (Photo 1)
-    const bollardCoords: Array<[number, number]> = [];
-    for (let along = -22; along <= 22; along += 4.4) {
-      bollardCoords.push([along, -11.4]);
-      bollardCoords.push([along, 11.4]);
-    }
-    const bollardGeo = new THREE.CylinderGeometry(0.14, 0.15, 0.82, 10);
-    bollardGeo.translate(0, 0.41, 0);
-    const bollardInst = new THREE.InstancedMesh(
-      bollardGeo,
-      new THREE.MeshStandardMaterial({ color: '#26292d', roughness: 0.42, metalness: 0.75 }),
-      bollardCoords.length
-    );
-    for (let i = 0; i < bollardCoords.length; i++) {
-      const [along, across] = bollardCoords[i];
-      const p = this.piazzaLocal(along, across);
-      _dummy.position.set(p.x, this.terrain.getHeight(p.x, p.z) + 0.36, p.z);
-      _dummy.rotation.set(0, 0, 0);
-      _dummy.scale.setScalar(1);
-      _dummy.updateMatrix();
-      bollardInst.setMatrixAt(i, _dummy.matrix);
-    }
-    bollardInst.instanceMatrix.needsUpdate = true;
-    bollardInst.computeBoundingSphere();
-    this.scene.add(bollardInst);
-
-    // 5. Small cream stone cherub/putto pedestal + folded white umbrella (Photo 2)
-    const whiteSteelMat = new THREE.MeshStandardMaterial({ color: '#f4f4f5', roughness: 0.45, metalness: 0.25 });
-    const canopyMat = new THREE.MeshStandardMaterial({ color: '#f9f8f4', roughness: 0.72 });
-    const puttoPos = this.piazzaLocal(-4.5, 6.2);
-    const puttoGroup = new THREE.Group();
-    puttoGroup.position.set(puttoPos.x, this.terrain.getHeight(puttoPos.x, puttoPos.z) + 0.36, puttoPos.z);
-    const puttoPed = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.05, 0.75), totemStoneMat);
-    puttoPed.position.y = 0.525;
-    const puttoStat = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 0), new THREE.MeshStandardMaterial({ color: '#d7be9d', roughness: 0.68 }));
-    puttoStat.position.y = 1.3;
-    const umbPole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 3.4, 6), whiteSteelMat);
-    umbPole.position.set(0.95, 1.7, -0.4);
-    const umbFold = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.9, 8), canopyMat);
-    umbFold.position.set(0.95, 2.35, -0.4);
-    puttoGroup.add(puttoPed, puttoStat, umbPole, umbFold);
-    this.scene.add(puttoGroup);
-
-    // 6. Round stone pots with dwarf fan palms along east storefronts (Photos 1 & 2)
-    const eastPotCoords: Array<[number, number]> = [
-      [1, 12.6],
-      [6, 12.6],
-      [11, 12.6],
-      [16, 12.6],
-    ];
-    const potGeo = new THREE.CylinderGeometry(0.42, 0.34, 0.58, 10);
-    potGeo.translate(0, 0.29, 0);
-    const palmBallGeo = new THREE.DodecahedronGeometry(0.68, 0);
-    palmBallGeo.translate(0, 0.95, 0);
-    const potInst = new THREE.InstancedMesh(potGeo, totemStoneMat, eastPotCoords.length);
-    const palmBallInst = new THREE.InstancedMesh(
-      palmBallGeo,
-      new THREE.MeshStandardMaterial({ color: '#4d7c3f', roughness: 0.78 }),
-      eastPotCoords.length
-    );
-    for (let i = 0; i < eastPotCoords.length; i++) {
-      const p = this.piazzaLocal(eastPotCoords[i][0], eastPotCoords[i][1]);
-      _dummy.position.set(p.x, this.terrain.getHeight(p.x, p.z) + 0.36, p.z);
-      _dummy.rotation.set(0, i * 0.9, 0);
-      _dummy.scale.setScalar(1);
-      _dummy.updateMatrix();
-      potInst.setMatrixAt(i, _dummy.matrix);
-      palmBallInst.setMatrixAt(i, _dummy.matrix);
-    }
-    potInst.instanceMatrix.needsUpdate = true;
-    palmBallInst.instanceMatrix.needsUpdate = true;
-    this.scene.add(potInst, palmBallInst);
-
-    // 7. Marble Street Plaques ("VIA ROMA" SW corner, "P.ZZA GARIBALDI" NE corner - Photos 6 & 8)
-    const viaRomaSpot = this.piazzaLocal(25.5, -14.8);
-    const viaRomaPlaque = new THREE.Mesh(
-      new THREE.BoxGeometry(1.15, 0.45, 0.08),
-      new THREE.MeshStandardMaterial({ map: createStreetPlaqueTexture('VIA ROMA', maxAniso), roughness: 0.5 })
-    );
-    viaRomaPlaque.position.set(viaRomaSpot.x, this.terrain.getHeight(viaRomaSpot.x, viaRomaSpot.z) + 3.2, viaRomaSpot.z);
-    viaRomaPlaque.rotation.y = this.piazzaAxisAngle + Math.PI * 0.5;
-    this.scene.add(viaRomaPlaque);
-
-    const pzzaPlaqueSpot = this.piazzaLocal(-21.5, 14.2);
-    const pzzaPlaque = new THREE.Mesh(
-      new THREE.BoxGeometry(1.25, 0.45, 0.08),
-      new THREE.MeshStandardMaterial({ map: createStreetPlaqueTexture('P.ZZA GARIBALDI', maxAniso), roughness: 0.5 })
-    );
-    pzzaPlaque.position.set(pzzaPlaqueSpot.x, this.terrain.getHeight(pzzaPlaqueSpot.x, pzzaPlaqueSpot.z) + 3.3, pzzaPlaqueSpot.z);
-    pzzaPlaque.rotation.y = this.piazzaAxisAngle - Math.PI * 0.5;
-    this.scene.add(pzzaPlaque);
-
-    // 8. Ornate 4-lantern cast-iron streetlamps (Lampioni a 4 bracci) in Piazza Garibaldi (Photos 1, 2, 4, 6)
-    const fourLampLocal: Array<[number, number]> = [
-      [-19, -9.8],
-      [-6, -9.8],
-      [8, -9.8],
-      [20, -9.8],
-      [-19, 9.6],
-      [-5, 9.6],
-      [8, 9.6],
-      [20, 9.6],
-      [-23, 0],
-      [23, 0],
-    ];
-    const pBase = new THREE.CylinderGeometry(0.18, 0.28, 1.0, 8);
-    pBase.translate(0, 0.5, 0);
-    const pShaft = new THREE.CylinderGeometry(0.07, 0.12, 4.1, 8);
-    pShaft.translate(0, 3.05, 0);
-    const pFinial = new THREE.ConeGeometry(0.12, 0.55, 6);
-    pFinial.translate(0, 5.4, 0);
-    const fourParts: THREE.BufferGeometry[] = [pBase, pShaft, pFinial];
-    const fourBulbGeos: THREE.BufferGeometry[] = [];
-    for (let a = 0; a < 4; a++) {
-      const ang = (a / 4) * Math.PI * 2 + Math.PI * 0.25;
-      const arm = new THREE.BoxGeometry(0.75, 0.07, 0.07);
-      arm.translate(0.38, 0, 0);
-      arm.rotateY(ang);
-      arm.translate(0, 4.95, 0);
-      fourParts.push(arm);
-
-      const hood = new THREE.ConeGeometry(0.24, 0.18, 6);
-      hood.translate(Math.cos(ang) * 0.72, 5.44, -Math.sin(ang) * 0.72);
-      fourParts.push(hood);
-
-      const lantern = new THREE.CylinderGeometry(0.18, 0.12, 0.38, 6);
-      lantern.translate(Math.cos(ang) * 0.72, 5.18, -Math.sin(ang) * 0.72);
-      fourBulbGeos.push(lantern);
-    }
-
+    const pg = this.osm.piazzaGaribaldiCenter;
     const poleMat = new THREE.MeshStandardMaterial({
       color: '#1b1d20',
       roughness: 0.4,
@@ -3922,31 +3245,17 @@ export class RiesiWorldEngine {
       roughness: 0.25,
     });
 
-    const fourPoles = new THREE.InstancedMesh(safeMerge(fourParts)!, poleMat, fourLampLocal.length);
-    const fourBulbs = new THREE.InstancedMesh(safeMerge(fourBulbGeos)!, this.lampBulbMat, fourLampLocal.length);
-    for (let i = 0; i < fourLampLocal.length; i++) {
-      const p = this.piazzaLocal(fourLampLocal[i][0], fourLampLocal[i][1]);
-      _dummy.position.set(p.x, this.terrain.getHeight(p.x, p.z) + 0.36, p.z);
-      _dummy.rotation.set(0, this.piazzaAxisAngle, 0);
-      _dummy.scale.setScalar(1);
-      _dummy.updateMatrix();
-      fourPoles.setMatrixAt(i, _dummy.matrix);
-      fourBulbs.setMatrixAt(i, _dummy.matrix);
-    }
-    fourPoles.instanceMatrix.needsUpdate = true;
-    fourBulbs.instanceMatrix.needsUpdate = true;
-    fourPoles.computeBoundingSphere();
-    fourBulbs.computeBoundingSphere();
-    this.scene.add(fourPoles, fourBulbs);
-
-    // Single-lantern historic streetlamps along Corso Vittorio Emanuele & outer pedestrian alleys
+    // Single-lantern historic streetlamps along Corso Vittorio Emanuele & outer pedestrian alleys (outside Piazza Garibaldi)
     const lampSpots: Array<{ x: number; z: number }> = [];
     for (const r of this.osm.roads) {
       if (!r.isMainAxis && r.roadClass !== 'pedestrian') continue;
       for (let i = 0; i < r.points.length; i += 2) {
         if (lampSpots.length >= 160) break;
         const p = r.points[i];
-        lampSpots.push({ x: p.x + r.width * 0.56, z: p.z + 0.8 });
+        const lx = p.x + r.width * 0.56;
+        const lz = p.z + 0.8;
+        if (Math.hypot(lx - pg.x, lz - pg.z) < 42) continue;
+        lampSpots.push({ x: lx, z: lz });
       }
     }
 
@@ -3971,6 +3280,7 @@ export class RiesiWorldEngine {
         _dummy.updateMatrix();
         poles.setMatrixAt(i, _dummy.matrix);
         bulbs.setMatrixAt(i, _dummy.matrix);
+        this.playerCircleColliders.push({ x: s.x, z: s.z, r: 0.35, kind: 'lamp' });
       }
       poles.instanceMatrix.needsUpdate = true;
       bulbs.instanceMatrix.needsUpdate = true;
@@ -3979,18 +3289,10 @@ export class RiesiWorldEngine {
       this.scene.add(poles, bulbs);
     }
 
-    // 9. Urban Litter Bins (Cestini gettacarte) in Piazza Garibaldi, Corso V.E. & corners
-    const binLocalCoords: Array<[number, number]> = [
-      [-18, -9.2], [-3, -9.2], [11, -9.2], [21, -9.2],
-      [-18, 9.0], [2, 9.0], [15, 9.0],
-    ];
+    // Urban Litter Bins (Cestini gettacarte) along outer Corso V.E. & corners
     const binSpots: Array<{ x: number; y: number; z: number }> = [];
-    for (const [al, ac] of binLocalCoords) {
-      const p = this.piazzaLocal(al, ac);
-      binSpots.push({ x: p.x, y: this.terrain.getHeight(p.x, p.z) + 0.36, z: p.z });
-    }
     for (let i = 0; i < lampSpots.length; i += 6) {
-      if (binSpots.length >= 42) break;
+      if (binSpots.length >= 35) break;
       const s = lampSpots[i];
       binSpots.push({ x: s.x + 0.65, y: this.terrain.getHeight(s.x + 0.65, s.z) + 0.32, z: s.z });
     }
@@ -4004,7 +3306,6 @@ export class RiesiWorldEngine {
       const binGeo = safeMerge([binPost, binDrum, binHood])!;
       const binMat = new THREE.MeshStandardMaterial({ color: '#1f4d36', roughness: 0.52, metalness: 0.35 });
       const binInst = new THREE.InstancedMesh(binGeo, binMat, binSpots.length);
-      binInst.castShadow = !this.isSoftwareGl;
       for (let i = 0; i < binSpots.length; i++) {
         const bs = binSpots[i];
         _dummy.position.set(bs.x, bs.y, bs.z);
@@ -4018,7 +3319,7 @@ export class RiesiWorldEngine {
       this.scene.add(binInst);
     }
 
-    // 10. Mediterranean Palms (Palme mediterranee) framing Villa Comunale, Corso & outer squares
+    // Mediterranean Palms framing Villa Comunale, Belvedere & outer avenues
     const palmSpots: Array<{ x: number; z: number; scale: number }> = [];
     const vc = this.osm.villaComunaleCenter;
     for (const [ox, oz] of [
@@ -4032,7 +3333,7 @@ export class RiesiWorldEngine {
     }
     for (let i = 0; i < lampSpots.length && palmSpots.length < 32; i += 12) {
       const s = lampSpots[i];
-      if (Math.hypot(s.x - this.osm.piazzaGaribaldiCenter.x, s.z - this.osm.piazzaGaribaldiCenter.z) > 68) {
+      if (Math.hypot(s.x - pg.x, s.z - pg.z) > 68) {
         palmSpots.push({ x: s.x + 1.4, z: s.z + 1.2, scale: 0.88 + (i % 4) * 0.08 });
       }
     }
@@ -4065,7 +3366,6 @@ export class RiesiWorldEngine {
         new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78 }),
         palmSpots.length
       );
-      palmTrunks.castShadow = !this.isSoftwareGl;
       palmCrowns.castShadow = !this.isSoftwareGl;
       const palmGreens = ['#4b7a38', '#568542', '#3f6c2f'];
       for (let i = 0; i < palmSpots.length; i++) {
@@ -4077,6 +3377,7 @@ export class RiesiWorldEngine {
         palmTrunks.setMatrixAt(i, _dummy.matrix);
         palmCrowns.setMatrixAt(i, _dummy.matrix);
         palmCrowns.setColorAt(i, _colorA.set(palmGreens[i % palmGreens.length]));
+        this.playerCircleColliders.push({ x: ps.x, z: ps.z, r: 0.55, kind: 'planter' });
       }
       palmTrunks.instanceMatrix.needsUpdate = true;
       palmCrowns.instanceMatrix.needsUpdate = true;
@@ -4260,8 +3561,6 @@ export class RiesiWorldEngine {
         new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.84 }),
         orchardSpots.length
       );
-      trunks.castShadow = !this.isSoftwareGl;
-      crowns.castShadow = !this.isSoftwareGl;
 
       const olivePal = ['#6e8554', '#5c7546', '#7b9162'];
       const almondPal = ['#9ab079', '#dfd1c0', '#8aa368'];
@@ -4375,7 +3674,6 @@ export class RiesiWorldEngine {
       new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.84 }),
       leccioCount
     );
-    leccioTrunks.castShadow = !this.isSoftwareGl;
     leccioCrowns.castShadow = !this.isSoftwareGl;
     const leccioPal = ['#35592d', '#3e6635', '#2d4e27'];
     for (let i = 0; i < leccioCount; i++) {
@@ -4406,12 +3704,12 @@ export class RiesiWorldEngine {
     const cm = this.osm.chiesaMadreCenter;
     const cmPose = this.computeChiesaMadrePose();
 
-    // Realistic parked compact cars along the west carriageway of Piazza Garibaldi (skipping Chiesa Madre entrance steps)
-    for (const along of [-18, -12, -6, 16]) {
-      const p = this.piazzaLocal(along, -13.6);
+    // Realistic parked compact cars along the west carriageway curb outside Piazza plateau (Photos 1 & 4)
+    for (const along of [-18, -12, -5, 16]) {
+      const p = this.piazzaLocal(along, -19.2);
       if (
-        Math.hypot(p.x - cm.x, p.z - cm.z) < 8.5 ||
-        Math.hypot(p.x - cmPose.frontMid.x, p.z - cmPose.frontMid.z) < 9.5
+        Math.hypot(p.x - cm.x, p.z - cm.z) < 7.5 ||
+        Math.hypot(p.x - cmPose.frontMid.x, p.z - cmPose.frontMid.z) < 8.0
       ) {
         continue;
       }
@@ -4465,12 +3763,12 @@ export class RiesiWorldEngine {
       }
     }
 
-    // Blue pedestrian-zone circular sign near Bar Naif / Via Pasqualino entrance (Photo 6) + Red No-Entry at Via Roma (Photo 8)
-    const naifSignSpot = this.piazzaLocal(-19, 13.4);
-    signSpots.push({ x: naifSignSpot.x, z: naifSignSpot.z, angle: this.piazzaAxisAngle + Math.PI, kind: 'pedestrian' });
-    const swPedSpot = this.piazzaLocal(22, -12.2);
+    // Blue pedestrian-zone circular signs at Piazza Garibaldi entrances
+    const nwPedSpot = this.piazzaLocal(-29.5, 11.2);
+    signSpots.push({ x: nwPedSpot.x, z: nwPedSpot.z, angle: this.piazzaAxisAngle + Math.PI, kind: 'pedestrian' });
+    const swPedSpot = this.piazzaLocal(22, -16.2);
     signSpots.push({ x: swPedSpot.x, z: swPedSpot.z, angle: this.piazzaAxisAngle, kind: 'pedestrian' });
-    const viaRomaStop = this.piazzaLocal(26.2, -13.8);
+    const viaRomaStop = this.piazzaLocal(26.2, -18.5);
     signSpots.push({ x: viaRomaStop.x, z: viaRomaStop.z, angle: this.piazzaAxisAngle + Math.PI * 0.5, kind: 'stop' });
 
     if (carSpots.length > 0) {
@@ -4758,72 +4056,87 @@ export class RiesiWorldEngine {
     this.updateAtmosphere();
   }
 
-  private updateAtmosphere() {
+  private updateAtmosphere(force = true) {
+    const target = this.controls.target;
+    if (
+      !force &&
+      Math.abs(this.sunHour - this.lastAtmoHour) < 0.025 &&
+      Math.abs(this.fogDensityFactor - this.lastAtmoFog) < 0.002 &&
+      Math.hypot(target.x - this.lastAtmoTargetX, target.z - this.lastAtmoTargetZ) < 12
+    ) {
+      return;
+    }
+    this.lastAtmoHour = this.sunHour;
+    this.lastAtmoFog = this.fogDensityFactor;
+    this.lastAtmoTargetX = target.x;
+    this.lastAtmoTargetZ = target.z;
+
     const dayProgress = THREE.MathUtils.clamp((this.sunHour - 6.0) / 14.2, -0.08, 1.08);
     const elevAngle = Math.sin(THREE.MathUtils.clamp(dayProgress, 0, 1) * Math.PI) * (Math.PI * 0.43);
     const azimAngle = (dayProgress - 0.5) * Math.PI * 1.15;
 
-    const sunDir = new THREE.Vector3(
-      Math.sin(azimAngle) * Math.cos(elevAngle),
-      Math.max(-0.08, Math.sin(elevAngle)),
-      Math.cos(azimAngle) * Math.cos(elevAngle) * 0.55
-    ).normalize();
+    _atmoSunDir
+      .set(
+        Math.sin(azimAngle) * Math.cos(elevAngle),
+        Math.max(-0.08, Math.sin(elevAngle)),
+        Math.cos(azimAngle) * Math.cos(elevAngle) * 0.55
+      )
+      .normalize();
 
-    const sunPos = sunDir.clone().multiplyScalar(720);
-    this.sunLight.position.copy(this.controls.target).add(sunPos);
-    this.sunLight.target.position.copy(this.controls.target);
+    snapShadowCenter(target.x, target.z, SHADOW_HALF_EXTENT, SHADOW_MAP_SIZE, _atmoSnapOut);
+    _atmoSunPos.copy(_atmoSunDir).multiplyScalar(560);
+    this.sunLight.target.position.set(_atmoSnapOut.x, target.y, _atmoSnapOut.z);
+    this.sunLight.position.copy(this.sunLight.target.position).add(_atmoSunPos);
     this.sunLight.target.updateMatrixWorld();
 
     const daylight = THREE.MathUtils.smoothstep(Math.sin(elevAngle), -0.05, 0.35);
     const golden = THREE.MathUtils.clamp(1 - Math.abs(daylight - 0.38) * 2.2, 0, 1);
 
     const skyTop = _colorA.set('#0e172a').lerp(_colorB.set('#2767b0'), daylight);
-    const horizon = new THREE.Color('#1a2234')
-      .lerp(new THREE.Color('#f0a268'), golden * 0.85)
-      .lerp(new THREE.Color('#d7d3c5'), Math.max(0, daylight - golden * 0.4));
+    _atmoHorizon
+      .set('#1a2234')
+      .lerp(_atmoTmp1.set('#f0a268'), golden * 0.85)
+      .lerp(_atmoTmp2.set('#d7d3c5'), Math.max(0, daylight - golden * 0.4));
 
     this.skyMat.uniforms.topColor.value.copy(skyTop);
-    this.skyMat.uniforms.horizonColor.value.copy(horizon);
-    this.skyMat.uniforms.sunDir.value.copy(sunDir);
+    this.skyMat.uniforms.horizonColor.value.copy(_atmoHorizon);
+    this.skyMat.uniforms.sunDir.value.copy(_atmoSunDir);
 
     // Warm cream-ochre Mediterranean atmospheric haze
-    const hazeCol = new THREE.Color('#1a2234')
-      .lerp(new THREE.Color('#eab07a'), golden * 0.72)
-      .lerp(new THREE.Color('#e3d7be'), Math.max(0, daylight - golden * 0.25));
-    this.fog.color.copy(hazeCol);
+    _atmoHaze
+      .set('#1a2234')
+      .lerp(_atmoTmp1.set('#eab07a'), golden * 0.72)
+      .lerp(_atmoTmp2.set('#e3d7be'), Math.max(0, daylight - golden * 0.25));
+    this.fog.color.copy(_atmoHaze);
     this.fog.density = 0.0001 + this.fogDensityFactor * 0.00135;
 
     this.sunLight.intensity = 0.16 + daylight * 2.4;
     this.sunLight.color
       .set('#ff9955')
-      .lerp(new THREE.Color('#fff7e6'), THREE.MathUtils.clamp(daylight * 1.15, 0, 1));
+      .lerp(_atmoTmp1.set('#fff7e6'), THREE.MathUtils.clamp(daylight * 1.15, 0, 1));
 
     this.hemiLight.intensity = 0.38 + daylight * 0.68;
-    this.hemiLight.color.copy(skyTop).lerp(new THREE.Color('#d6e7f7'), daylight);
-    this.hemiLight.groundColor.set('#2c2824').lerp(new THREE.Color('#8a7861'), daylight);
+    this.hemiLight.color.copy(skyTop).lerp(_atmoTmp1.set('#d6e7f7'), daylight);
+    this.hemiLight.groundColor.set('#2c2824').lerp(_atmoTmp1.set('#8a7861'), daylight);
 
     const nightGlow = 1 - THREE.MathUtils.smoothstep(daylight, 0.12, 0.48);
-    for (const mat of this.buildingMaterials) {
-      mat.emissiveIntensity = nightGlow * 0.85;
+    for (let i = 0; i < this.buildingMaterials.length; i++) {
+      this.buildingMaterials[i].emissiveIntensity = nightGlow * 0.85;
     }
     if (this.lampBulbMat) {
       this.lampBulbMat.emissiveIntensity = 0.15 + nightGlow * 2.2;
     }
-    this.syncShopLightsIntensity(nightGlow);
-  }
-
-  private syncShopLightsIntensity(nightGlowOverride?: number) {
-    if (this.shopRectLights.length === 0) return;
-    let nightGlow = nightGlowOverride;
-    if (typeof nightGlow !== 'number') {
-      const dayProgress = THREE.MathUtils.clamp((this.sunHour - 6.0) / 14.2, -0.08, 1.08);
-      const elevAngle = Math.sin(THREE.MathUtils.clamp(dayProgress, 0, 1) * Math.PI) * (Math.PI * 0.43);
-      const daylight = THREE.MathUtils.smoothstep(Math.sin(elevAngle), -0.05, 0.35);
-      nightGlow = 1 - THREE.MathUtils.smoothstep(daylight, 0.12, 0.48);
+    if (this.vitrineMat) {
+      this.vitrineMat.emissiveIntensity = 0.24 + nightGlow * 0.95;
     }
-    const intensity = 0.25 + nightGlow * 5.2;
-    for (const rl of this.shopRectLights) {
-      rl.intensity = intensity;
+    for (let i = 0; i < this.piazzaNightLights.length; i++) {
+      this.piazzaNightLights[i].intensity = nightGlow * 22;
+    }
+    for (let i = 0; i < this.piazzaLampGlassMats.length; i++) {
+      this.piazzaLampGlassMats[i].emissiveIntensity = 0.15 + nightGlow * 3.4;
+    }
+    for (let i = 0; i < this.piazzaWindowGlassMats.length; i++) {
+      this.piazzaWindowGlassMats[i].emissiveIntensity = 0.03 + nightGlow * 0.28;
     }
   }
 
@@ -4835,11 +4148,18 @@ export class RiesiWorldEngine {
     if (mode === 'street') {
       this.controls.enabled = false;
       this.streetHeightOffset = 0;
-      const targetX = THREE.MathUtils.clamp(this.controls.target.x, -1650, 1650);
-      const targetZ = THREE.MathUtils.clamp(this.controls.target.z, -1650, 1650);
-      const groundAtTarget = this.terrain.getHeight(targetX, targetZ);
+      const clampedX = THREE.MathUtils.clamp(this.controls.target.x, -1650, 1650);
+      const clampedZ = THREE.MathUtils.clamp(this.controls.target.z, -1650, 1650);
+      const safeStart = resolvePlayerCollision(
+        clampedX,
+        clampedZ,
+        0.55,
+        this.playerPolyColliders,
+        this.playerCircleColliders
+      );
+      const groundAtTarget = this.terrain.getHeight(safeStart.x, safeStart.z);
 
-      this.camera.position.set(targetX, groundAtTarget + 1.9, targetZ);
+      this.camera.position.set(safeStart.x, groundAtTarget + 1.9, safeStart.z);
       _euler.setFromQuaternion(this.camera.quaternion, 'YXZ');
       this.streetYaw = _euler.y;
       this.streetPitch = -0.04;
@@ -4907,12 +4227,6 @@ export class RiesiWorldEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
-    if (this.composer) {
-      this.composer.setSize(w, h);
-    }
-    if (this.bloomPass) {
-      this.bloomPass.resolution.set(w, h);
-    }
   };
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -5118,8 +4432,22 @@ export class RiesiWorldEngine {
           .normalize()
           .multiplyScalar(walkSpeed * dt);
 
-        this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x + _vec3A.x, -1850, 1850);
-        this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z + _vec3A.z, -1850, 1850);
+        const nextX = THREE.MathUtils.clamp(this.camera.position.x + _vec3A.x, -1850, 1850);
+        const nextZ = THREE.MathUtils.clamp(this.camera.position.z + _vec3A.z, -1850, 1850);
+        if (this.streetHeightOffset < 2.2) {
+          const resolved = resolvePlayerCollision(
+            nextX,
+            nextZ,
+            0.55,
+            this.playerPolyColliders,
+            this.playerCircleColliders
+          );
+          this.camera.position.x = resolved.x;
+          this.camera.position.z = resolved.z;
+        } else {
+          this.camera.position.x = nextX;
+          this.camera.position.z = nextZ;
+        }
       }
 
       if (up !== 0) {
@@ -5238,7 +4566,7 @@ export class RiesiWorldEngine {
         }
         this.pedestrians.setSimHour(this.sunHour, wrappedDays);
         this.traffic.setSimHour(this.sunHour);
-        this.updateAtmosphere();
+        this.updateAtmosphere(wrappedDays > 0);
         if (elapsed - this.lastSimTimeEmit >= 1.2 || wrappedDays > 0) {
           this.lastSimTimeEmit = elapsed;
           this.callbacks.onSimTimeChange?.(this.sunHour, this.simDay);
@@ -5324,11 +4652,7 @@ export class RiesiWorldEngine {
       }
 
       this.emitTelemetry(elapsed);
-      if (!this.isSoftwareGl && this.composer) {
-        this.composer.render();
-      } else {
-        this.renderer.render(this.scene, this.camera);
-      }
+      this.renderer.render(this.scene, this.camera);
 
       if (this.isSoftwareGl) {
         this.afterDraw(tick);
@@ -5354,12 +4678,6 @@ export class RiesiWorldEngine {
     dom.removeEventListener('pointerdown', this.onPointerDown);
     dom.removeEventListener('webglcontextlost', this.onContextLost);
 
-    for (const rl of this.shopRectLights) {
-      this.scene.remove(rl);
-      rl.dispose();
-    }
-    this.shopRectLights = [];
-    this.composer?.dispose();
     this.controls.dispose();
     this.traffic.dispose();
     this.pedestrians.dispose();
