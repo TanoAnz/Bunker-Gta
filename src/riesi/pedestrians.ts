@@ -55,6 +55,7 @@ import {
   ElderSeatAnchor,
   PIAZZA_BENCH_LOCAL_COORDS,
   piazzaLocalToWorld,
+  PolygonCollider2D,
 } from './piazzaGaribaldiBuilder';
 
 interface NavEdge {
@@ -380,6 +381,7 @@ export class PedestrianSystem {
   private lod2List: NpcAgent[] = [];
   private nearTownForSocial: NpcAgent[] = [];
   private extraObstacles: Array<{ x: number; z: number; r: number }> = [];
+  private extraPolyObstacles: PolygonCollider2D[] = [];
   private elderSeatAnchors: ElderSeatAnchor[] = [];
 
   constructor(
@@ -390,6 +392,7 @@ export class PedestrianSystem {
     aiCallbacks: PedestrianAiCallbacks = {},
     piazzaOptions?: {
       extraObstacles?: Array<{ x: number; z: number; r: number }>;
+      extraPolyObstacles?: PolygonCollider2D[];
       elderSeatAnchors?: ElderSeatAnchor[];
     }
   ) {
@@ -397,6 +400,7 @@ export class PedestrianSystem {
     this.osm = osm;
     this.aiCallbacks = aiCallbacks;
     this.extraObstacles = piazzaOptions?.extraObstacles ?? [];
+    this.extraPolyObstacles = piazzaOptions?.extraPolyObstacles ?? [];
     this.elderSeatAnchors = piazzaOptions?.elderSeatAnchors ?? [];
     this.rig = new NpcInstancedRig(scene, TOTAL_NPCS, isSoftwareGl);
 
@@ -411,24 +415,24 @@ export class PedestrianSystem {
   }
 
   private buildCollisionGrids() {
-    for (const b of this.osm.buildings) {
-      if (b.points.length < 3) continue;
+    const registerPolygonCollider = (points: LocalPoint[], pad: number) => {
+      if (points.length < 3) return;
       let minX = Infinity;
       let maxX = -Infinity;
       let minZ = Infinity;
       let maxZ = -Infinity;
-      for (const p of b.points) {
+      for (const p of points) {
         if (p.x < minX) minX = p.x;
         if (p.x > maxX) maxX = p.x;
         if (p.z < minZ) minZ = p.z;
         if (p.z > maxZ) maxZ = p.z;
       }
       const col: BuildingCollider = {
-        minX: minX - 1.2,
-        maxX: maxX + 1.2,
-        minZ: minZ - 1.2,
-        maxZ: maxZ + 1.2,
-        points: b.points,
+        minX: minX - pad,
+        maxX: maxX + pad,
+        minZ: minZ - pad,
+        maxZ: maxZ + pad,
+        points,
       };
       const cMinX = Math.floor(col.minX / this.cellSize);
       const cMaxX = Math.floor(col.maxX / this.cellSize);
@@ -445,6 +449,13 @@ export class PedestrianSystem {
           arr.push(col);
         }
       }
+    };
+
+    for (const b of this.osm.buildings) {
+      registerPolygonCollider(b.points, 1.2);
+    }
+    for (const poly of this.extraPolyObstacles) {
+      registerPolygonCollider(poly.points, 0.55);
     }
 
     const addObs = (x: number, z: number, r: number) => {

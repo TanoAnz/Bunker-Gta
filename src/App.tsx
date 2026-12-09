@@ -1066,7 +1066,11 @@ export default function App() {
               )}
               <span aria-hidden="true">·</span>
               <span>
-                {terrainData.source !== 'procedural-fallback' ? 'DEM reale' : 'Rilievo locale'}
+                {terrainData.source === 'tinitaly-1.1'
+                  ? 'TINITALY 1.1 · 10m'
+                  : terrainData.source !== 'procedural-fallback'
+                  ? 'DEM reale'
+                  : 'Rilievo locale'}
               </span>
             </div>
           )}

@@ -91,12 +91,18 @@ test('resolvePlayerCollision resolves polygons, furniture circles, and simultane
   assert.equal(isPointInPolygonXZ(cornerPush.x, cornerPush.z, palazzi[1].points), false);
 });
 
-test('buildPiazzaGeometricBandSpecs produces bands and east medallion strictly inside WAY 1310267563', () => {
+test('buildPiazzaGeometricBandSpecs produces bands, central Stemma diamond, and east medallion strictly inside WAY 1310267563', () => {
   const axisAngle = computePiazzaAxisFromPolygon(SAMPLE_PIAZZA_POLY);
   const specs = buildPiazzaGeometricBandSpecs(SAMPLE_PIAZZA_POLY, PIAZZA_CENTER, axisAngle);
 
   assert.ok(specs.bands.length >= 20, `Expected rich geometric bands, got ${specs.bands.length}`);
   assert.equal(specs.perimeterLoop.length, SAMPLE_PIAZZA_POLY.length);
+  assert.ok(specs.stemmaHalfAlong > 3 && specs.stemmaHalfAcross > 3);
+  assert.equal(
+    isPointInPolygonXZ(specs.stemmaCenter.x, specs.stemmaCenter.z, SAMPLE_PIAZZA_POLY),
+    true,
+    'Central Riesi stemma center must lie inside Piazza Garibaldi polygon'
+  );
   assert.equal(
     isPointInPolygonXZ(specs.medallionCenter.x, specs.medallionCenter.z, SAMPLE_PIAZZA_POLY),
     true,

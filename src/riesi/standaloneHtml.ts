@@ -207,7 +207,7 @@ export function buildStandaloneRiesiHtml(): string {
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     }
 
-    const LAT0 = 37.2844, LON0 = 14.0828, M_LAT = 110946, M_LON = 111320 * Math.cos(LAT0 * Math.PI / 180);
+    const LAT0 = 37.2844, LON0 = 14.0828, M_LAT = 110983.12, M_LON = 88690.52;
     const latLonToLocal = (lat, lon) => ({ x: (lon - LON0) * M_LON, z: -(lat - LAT0) * M_LAT });
     const localToLatLon = (x, z) => ({ lat: LAT0 - z / M_LAT, lon: LON0 + x / M_LON });
 

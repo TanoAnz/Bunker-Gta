@@ -1,0 +1,37 @@
+{
+  "dataset": "TINITALY 1.1 – INGV (Tarquini et al., 2023)",
+  "doi": "10.13127/tinitaly/1.1",
+  "license": "CC BY 4.0",
+  "sourceUrl": "https://tinitaly.pi.ingv.it/",
+  "wcsCoverageId": "TINItaly_1_1__tinitaly_dem",
+  "crs": "EPSG:32632",
+  "pixelInterpretation": "PixelIsArea",
+  "width": 600,
+  "height": 600,
+  "cellSizeMeters": 10,
+  "originE": 947710,
+  "originN": 4141210,
+  "maxE": 953710,
+  "minN": 4135210,
+  "nodata": -9999,
+  "nodataCount": 0,
+  "outlierCount": 0,
+  "minElevationMeters": 149.49,
+  "maxElevationMeters": 444.12,
+  "referencePoint": {
+    "name": "Riesi Centro Riferimento (WGS84)",
+    "lat": 37.2814,
+    "lon": 14.0825,
+    "utmE": 950707.3,
+    "utmN": 4138216.63,
+    "elevationMeters": 346.52
+  },
+  "piazzaGaribaldiAnchor": {
+    "name": "Piazza Garibaldi",
+    "lat": 37.2844,
+    "lon": 14.0828,
+    "utmE": 950715.97,
+    "utmN": 4138551.23,
+    "elevationMeters": 323.15
+  }
+}

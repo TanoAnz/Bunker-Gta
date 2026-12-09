@@ -780,7 +780,7 @@ function buildRoadStripGeometry(
     const a = pts[i - 1];
     const b = pts[i];
     const dist = Math.hypot(b.x - a.x, b.z - a.z);
-    const steps = Math.max(1, Math.ceil(dist / 6));
+    const steps = Math.max(1, Math.ceil(dist / 3));
     for (let s = 1; s <= steps; s++) {
       const t = s / steps;
       dense.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
@@ -790,7 +790,7 @@ function buildRoadStripGeometry(
   const positions: number[] = [];
   const uvs: number[] = [];
   const halfW = width * 0.5;
-  const skirtDrop = 0.75;
+  const skirtDrop = 1.15;
   let accumLen = 0;
 
   for (let i = 0; i < dense.length - 1; i++) {
@@ -876,7 +876,7 @@ function buildCurbRibbons(
     const a = pts[i - 1];
     const b = pts[i];
     const dist = Math.hypot(b.x - a.x, b.z - a.z);
-    const steps = Math.max(1, Math.ceil(dist / 8));
+    const steps = Math.max(1, Math.ceil(dist / 3.5));
     for (let s = 1; s <= steps; s++) {
       const t = s / steps;
       dense.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
@@ -885,7 +885,7 @@ function buildCurbRibbons(
 
   const curbWidth = 1.45;
   const curbTopOff = 0.44;
-  const curbBotOff = -0.35;
+  const curbBotOff = -0.55;
   const positions: number[] = [];
   const uvs: number[] = [];
   const innerOff = roadWidth * 0.5;
@@ -1194,6 +1194,7 @@ export class RiesiWorldEngine {
       },
       {
         extraObstacles: piazzaRecon.circleColliders,
+        extraPolyObstacles: piazzaRecon.polyColliders,
         elderSeatAnchors: this.piazzaElderSeatAnchors,
       }
     );
@@ -1393,36 +1394,51 @@ export class RiesiWorldEngine {
     this.scene.add(this.skyMesh);
   }
 
-  private buildTerrainAndMinieraTrabia() {
-    const size = 5000;
-    const segs = 150;
-    const geo = new THREE.PlaneGeometry(size, size, segs, segs);
+  private buildTerrainChunkGeometry(
+    centerX: number,
+    centerZ: number,
+    chunkSize: number,
+    segs: number,
+    skirtDrop: number
+  ): THREE.BufferGeometry {
+    const geo = new THREE.PlaneGeometry(chunkSize, chunkSize, segs, segs);
     geo.rotateX(-Math.PI / 2);
 
     const pos = geo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
+    const half = chunkSize * 0.5;
+    const edgeEps = (chunkSize / segs) * 0.25;
 
     for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const z = pos.getZ(i);
-      const dist = Math.hypot(x, z);
-      let h = this.terrain.getHeight(x, z);
-      if (dist > 2300) h -= (dist - 2300) * 0.02;
-      pos.setY(i, h);
+      const lx = pos.getX(i);
+      const lz = pos.getZ(i);
+      const wx = centerX + lx;
+      const wz = centerZ + lz;
+      const dist = Math.hypot(wx, wz);
 
-      const hx = this.terrain.getHeight(x + 8, z);
-      const hz = this.terrain.getHeight(x, z + 8);
-      const slope = Math.hypot(hx - h, hz - h) / 8;
+      // Pure 1:1 TINITALY 1.1 elevation (zero artificial edge drop or synthetic hills)
+      let h = this.terrain.getHeight(wx, wz);
+      const isOuterEdge =
+        Math.abs(Math.abs(lx) - half) < edgeEps || Math.abs(Math.abs(lz) - half) < edgeEps;
+      if (skirtDrop > 0 && isOuterEdge) {
+        h -= skirtDrop;
+      }
+      pos.setY(i, h);
 
       if (dist < 620) {
         _colorA.set('#dad0bc');
-      } else if (slope > 0.21) {
-        _colorA.set('#e0d6c2');
       } else {
-        const patch = Math.sin(x * 0.007) * Math.cos(z * 0.007);
-        const target = patch > 0.25 ? _colorB.set('#dfd4ba') : _colorB.set('#a8ad78');
-        const mixT = Math.min(1, (dist - 620) / 700);
-        _colorA.set('#dad0bc').lerp(target, mixT);
+        const hx = this.terrain.getHeight(wx + 8, wz);
+        const hz = this.terrain.getHeight(wx, wz + 8);
+        const slope = Math.hypot(hx - h, hz - h) / 8;
+        if (slope > 0.21) {
+          _colorA.set('#e0d6c2');
+        } else {
+          const patch = Math.sin(wx * 0.007) * Math.cos(wz * 0.007);
+          const target = patch > 0.25 ? _colorB.set('#dfd4ba') : _colorB.set('#a8ad78');
+          const mixT = Math.min(1, (dist - 620) / 700);
+          _colorA.set('#dad0bc').lerp(target, mixT);
+        }
       }
       colors[i * 3] = _colorA.r;
       colors[i * 3 + 1] = _colorA.g;
@@ -1431,49 +1447,64 @@ export class RiesiWorldEngine {
 
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
+    return geo;
+  }
+
+  private buildTerrainAndMinieraTrabia() {
+    // Chunked 5.6km x 5.6km terrain using THREE.LOD directly from TINITALY 1.1 (10m EPSG:32632)
+    const chunksPerSide = 8; // 8 x 8 = 64 chunks of 700m x 700m (-2800..+2800)
+    const chunkSize = 700;
+    const halfWorld = chunksPerSide * chunkSize * 0.5;
 
     const terrainTex = createTerrainTextures(this.renderer.capabilities.getMaxAnisotropy());
-    const terrainMesh = new THREE.Mesh(
-      geo,
-      new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        map: terrainTex.map,
-        normalMap: terrainTex.normalMap,
-        normalScale: new THREE.Vector2(0.85, 0.85),
-        roughness: 0.94,
-        metalness: 0,
-      })
-    );
-    terrainMesh.receiveShadow = !this.isSoftwareGl;
-    this.scene.add(terrainMesh);
+    const terrainMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      map: terrainTex.map,
+      normalMap: terrainTex.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: 0.94,
+      metalness: 0,
+    });
 
-    // Distant hills toward Miniera Trabia Tallarita (NE/E ridge)
-    const ridgeMat = new THREE.MeshStandardMaterial({ color: '#9c9582', roughness: 0.95 });
-    const ridgeSpecs = [
-      { x: 2950, z: -1450, rx: 1200, ry: 235, rz: 760, rot: 0.35, hasMine: true },
-      { x: 3250, z: 650, rx: 1250, ry: 185, rz: 850, rot: -0.2, hasMine: false },
-      { x: -2900, z: -1800, rx: 1300, ry: 195, rz: 900, rot: 0.5, hasMine: false },
-      { x: 400, z: -3400, rx: 1600, ry: 215, rz: 950, rot: 0.1, hasMine: false },
-    ];
-    for (const rs of ridgeSpecs) {
-      const mGeo = new THREE.ConeGeometry(1, 1, 7);
-      mGeo.scale(rs.rx, rs.ry, rs.rz);
-      const mMesh = new THREE.Mesh(mGeo, ridgeMat);
-      const baseH = this.terrain.getHeight(rs.x, rs.z) + rs.ry * 0.25 - 35;
-      mMesh.position.set(rs.x, baseH, rs.z);
-      mMesh.rotation.y = rs.rot;
-      this.scene.add(mMesh);
+    const terrainGroup = new THREE.Group();
+    terrainGroup.name = 'riesi-terrain-lod-chunks';
 
-      if (rs.hasMine) {
-        // Subtle historic mining headframe (castello di estrazione) silhouette on Trabia Tallarita ridge
-        const towerMat = new THREE.MeshStandardMaterial({ color: '#5c534a', roughness: 0.85 });
-        const headframe = new THREE.Mesh(new THREE.BoxGeometry(18, 42, 18), towerMat);
-        headframe.position.set(rs.x - 120, baseH + rs.ry * 0.35, rs.z + 80);
-        const chimney = new THREE.Mesh(new THREE.CylinderGeometry(4, 7, 52, 8), towerMat);
-        chimney.position.set(rs.x - 70, baseH + rs.ry * 0.36, rs.z + 100);
-        this.scene.add(headframe, chimney);
+    for (let czIdx = 0; czIdx < chunksPerSide; czIdx++) {
+      for (let cxIdx = 0; cxIdx < chunksPerSide; cxIdx++) {
+        const cx = -halfWorld + (cxIdx + 0.5) * chunkSize;
+        const cz = -halfWorld + (czIdx + 0.5) * chunkSize;
+        const isUrbanCore = Math.abs(cx) <= 750 && Math.abs(cz) <= 750;
+
+        const lod = new THREE.LOD();
+        lod.position.set(cx, 0, cz);
+
+        // LOD 0: exact 10m TINITALY spacing in urban core, 20m in countryside
+        const geoHigh = this.buildTerrainChunkGeometry(cx, cz, chunkSize, isUrbanCore ? 70 : 35, 0);
+        const meshHigh = new THREE.Mesh(geoHigh, terrainMat);
+        meshHigh.receiveShadow = !this.isSoftwareGl;
+        lod.addLevel(meshHigh, 0);
+
+        // LOD 1: 20m (core) or 50m (distant) with subtle boundary skirt to prevent T-junction cracks
+        const geoMed = this.buildTerrainChunkGeometry(cx, cz, chunkSize, isUrbanCore ? 35 : 14, 1.8);
+        const meshMed = new THREE.Mesh(geoMed, terrainMat);
+        meshMed.receiveShadow = !this.isSoftwareGl;
+        lod.addLevel(meshMed, isUrbanCore ? 1100 : 1450);
+
+        terrainGroup.add(lod);
       }
     }
+    this.scene.add(terrainGroup);
+
+    // Historic Trabia Tallarita mining headframe placed directly on real TINITALY NE terrain (no fake mountain cones)
+    const mineX = 2250;
+    const mineZ = -1100;
+    const mineGround = this.terrain.getHeight(mineX, mineZ);
+    const towerMat = new THREE.MeshStandardMaterial({ color: '#5c534a', roughness: 0.85 });
+    const headframe = new THREE.Mesh(new THREE.BoxGeometry(18, 42, 18), towerMat);
+    headframe.position.set(mineX, mineGround + 19, mineZ);
+    const chimney = new THREE.Mesh(new THREE.CylinderGeometry(4, 7, 52, 8), towerMat);
+    chimney.position.set(mineX + 45, mineGround + 24, mineZ + 20);
+    this.scene.add(headframe, chimney);
   }
 
   private buildPlazasRoadsAndStairs() {
@@ -1581,20 +1612,20 @@ export class RiesiWorldEngine {
 
       const yOff =
         r.roadClass === 'corso'
-          ? 0.34
+          ? 0.32
           : r.roadClass === 'pedestrian'
-          ? 0.31
+          ? 0.30
           : isCobbleLoop
-          ? 0.31
+          ? 0.30
           : r.roadClass === 'primary'
-          ? 0.3
+          ? 0.29
           : r.roadClass === 'secondary'
           ? 0.28
           : r.roadClass === 'tertiary'
-          ? 0.26
+          ? 0.27
           : r.roadClass === 'residential'
-          ? 0.24
-          : 0.21;
+          ? 0.26
+          : 0.24;
 
       if (r.roadClass !== 'steps') {
         const g = buildRoadStripGeometry(r.points, r.width, this.terrain, yOff);
@@ -1912,7 +1943,7 @@ export class RiesiWorldEngine {
       if (ch < minTerrain) minTerrain = ch;
       if (ch > maxTerrain) maxTerrain = ch;
 
-      const baseY = minTerrain - 3.2;
+      const baseY = minTerrain - 4.5;
       const topY = maxTerrain + effHeight;
       const extrudeDepth = Math.max(2.6, topY - baseY);
 
@@ -1954,8 +1985,9 @@ export class RiesiWorldEngine {
 
       // Ground-contact Ambient Occlusion plinth skirt at building base
       if (Math.hypot(b.center.x, b.center.z) < 760) {
-        const aoTop = minTerrain + Math.min(2.2, maxTerrain - minTerrain + 0.42);
-        const aoDepth = Math.max(0.55, aoTop - (minTerrain - 0.8));
+        const aoTop = maxTerrain + 0.42;
+        const aoBot = minTerrain - 1.5;
+        const aoDepth = Math.max(0.65, aoTop - aoBot);
         const rawAoGeo = new THREE.ExtrudeGeometry(shape, {
           depth: aoDepth,
           bevelEnabled: true,
@@ -1965,7 +1997,7 @@ export class RiesiWorldEngine {
           curveSegments: 1,
         });
         rawAoGeo.rotateX(-Math.PI / 2);
-        rawAoGeo.translate(0, minTerrain - 0.8, 0);
+        rawAoGeo.translate(0, aoBot, 0);
         const aoGeo = rawAoGeo.index ? rawAoGeo.toNonIndexed() : rawAoGeo;
         if (aoGeo !== rawAoGeo) rawAoGeo.dispose();
         const aCount = aoGeo.attributes.position.count;
@@ -2465,7 +2497,7 @@ export class RiesiWorldEngine {
     if (ch > maxTerrain) maxTerrain = ch;
 
     const { height: effHeight, style: effStyle } = this.getEffectiveBuildingParams(b);
-    const baseY = minTerrain - 3.2;
+    const baseY = minTerrain - 4.5;
     const topY = maxTerrain + effHeight;
     const extrudeDepth = Math.max(2.6, topY - baseY);
     const shape = new THREE.Shape(shapePts);
@@ -4110,14 +4142,15 @@ export class RiesiWorldEngine {
     this.fog.color.copy(_atmoHaze);
     this.fog.density = 0.0001 + this.fogDensityFactor * 0.00135;
 
-    this.sunLight.intensity = 0.16 + daylight * 2.4;
+    this.scene.environmentIntensity = 0.06 + daylight * 0.5;
+    this.sunLight.intensity = 0.04 + daylight * 2.48;
     this.sunLight.color
       .set('#ff9955')
       .lerp(_atmoTmp1.set('#fff7e6'), THREE.MathUtils.clamp(daylight * 1.15, 0, 1));
 
-    this.hemiLight.intensity = 0.38 + daylight * 0.68;
+    this.hemiLight.intensity = 0.09 + daylight * 0.92;
     this.hemiLight.color.copy(skyTop).lerp(_atmoTmp1.set('#d6e7f7'), daylight);
-    this.hemiLight.groundColor.set('#2c2824').lerp(_atmoTmp1.set('#8a7861'), daylight);
+    this.hemiLight.groundColor.set('#1f1d1b').lerp(_atmoTmp1.set('#8a7861'), daylight);
 
     const nightGlow = 1 - THREE.MathUtils.smoothstep(daylight, 0.12, 0.48);
     for (let i = 0; i < this.buildingMaterials.length; i++) {
@@ -4130,13 +4163,13 @@ export class RiesiWorldEngine {
       this.vitrineMat.emissiveIntensity = 0.24 + nightGlow * 0.95;
     }
     for (let i = 0; i < this.piazzaNightLights.length; i++) {
-      this.piazzaNightLights[i].intensity = nightGlow * 22;
+      this.piazzaNightLights[i].intensity = nightGlow * 18;
     }
     for (let i = 0; i < this.piazzaLampGlassMats.length; i++) {
-      this.piazzaLampGlassMats[i].emissiveIntensity = 0.15 + nightGlow * 3.4;
+      this.piazzaLampGlassMats[i].emissiveIntensity = 0.15 + nightGlow * 3.6;
     }
     for (let i = 0; i < this.piazzaWindowGlassMats.length; i++) {
-      this.piazzaWindowGlassMats[i].emissiveIntensity = 0.03 + nightGlow * 0.28;
+      this.piazzaWindowGlassMats[i].emissiveIntensity = 0.03 + nightGlow * 0.38;
     }
   }
 
@@ -4456,7 +4489,7 @@ export class RiesiWorldEngine {
 
       const ground = this.terrain.getHeight(this.camera.position.x, this.camera.position.z);
       const targetY = ground + 1.9 + this.streetHeightOffset;
-      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, targetY, 12, dt);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, targetY, 16, dt);
     } else {
       const altAboveGround = Math.max(
         10,

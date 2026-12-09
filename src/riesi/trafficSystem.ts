@@ -1000,7 +1000,7 @@ export class TrafficSystem {
       const laneLat = curE.laneOffset + v.lateralShift;
       const wx = curFrom.x + curE.dirX * v.s + curE.rightX * laneLat;
       const wz = curFrom.z + curE.dirZ * v.s + curE.rightZ * laneLat;
-      const wy = this.terrain.getHeight(wx, wz) + 0.27;
+      const wy = this.terrain.getHeight(wx, wz) + 0.285;
 
       // Look ahead for smooth yaw & front-wheel steering angle
       let targetYaw = curE.yaw;
@@ -1017,12 +1017,13 @@ export class TrafficSystem {
 
       const slope = this.terrain.getSlopeAngle(wx, wz);
       const fwdSlope = Math.sin(v.pose.yaw) * slope.dx + Math.cos(v.pose.yaw) * slope.dz;
+      const rightSlope = Math.cos(v.pose.yaw) * slope.dx - Math.sin(v.pose.yaw) * slope.dz;
 
       v.pose.x = wx;
       v.pose.y = wy;
       v.pose.z = wz;
-      v.pose.pitch = -fwdSlope * 0.65;
-      v.pose.roll = 0;
+      v.pose.pitch = -Math.atan(fwdSlope);
+      v.pose.roll = Math.atan(rightSlope) * 0.65;
       v.pose.steerAngle = v.steerAngle;
       v.pose.wheelSpin = v.wheelSpin;
       v.pose.isBraking = v.isBraking;
